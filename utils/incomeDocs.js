@@ -1,19 +1,31 @@
 'use strict';
 
-// Proof of income on the paid application (/apply-now): two labelled uploads.
-// Every file is stored in answers.income_docs as { path, name, kind }, and its
-// position in that array is what /admin/paid-applications/:id/doc/:index uses.
+// Proof of income on the paid application (/apply-now): four upload slots,
+// two bank statements and two paystubs. Every file is stored in
+// answers.income_docs as { path, name, kind, slot }, and its position in that
+// array is what /admin/paid-applications/:id/doc/:index uses.
 
 const INCOME_DOC_TYPES = [
-  { field: 'bank_statements', kind: 'bank_statement', label: 'Bank Statements', hint: '2 recent bank statements', one: 'bank statement' },
-  { field: 'paystubs', kind: 'paystub', label: 'Paystubs', hint: '2 recent paystubs', one: 'paystub' }
+  {
+    kind: 'bank_statement', label: 'Bank Statements', hint: '2 recent bank statements',
+    slots: [
+      { field: 'bank_statement_1', label: 'Bank Statement 1' },
+      { field: 'bank_statement_2', label: 'Bank Statement 2' }
+    ]
+  },
+  {
+    kind: 'paystub', label: 'Paystubs', hint: '2 recent paystubs',
+    slots: [
+      { field: 'paystub_1', label: 'Paystub 1' },
+      { field: 'paystub_2', label: 'Paystub 2' }
+    ]
+  }
 ];
 
-// Room for a statement photographed page by page, while staying inside the
-// host's 4.5 MB request limit together with the two ID photos.
-const MAX_DOCS_PER_TYPE = 3;
+// Flat list of the four slots, in form order, each with its kind.
+const INCOME_SLOTS = INCOME_DOC_TYPES.flatMap((t) => t.slots.map((s) => ({ ...s, kind: t.kind })));
 
-// Applicants must upload both before they can pay.
+// Applicants must fill all four slots before they can pay.
 const INCOME_DOCS_REQUIRED = true;
 
 // Files uploaded before the split have no kind.
@@ -35,7 +47,7 @@ function groupIncomeDocs(docs) {
 
 module.exports = {
   INCOME_DOC_TYPES,
-  MAX_DOCS_PER_TYPE,
+  INCOME_SLOTS,
   INCOME_DOCS_REQUIRED,
   LEGACY_LABEL,
   groupIncomeDocs

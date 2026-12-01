@@ -31,7 +31,8 @@ const {
   marketMatchesListing
 } = require('../utils/markets');
 const { PUBLIC_LISTING_SQL } = require('../utils/listingVisibility');
-const { INCOME_DOC_TYPES, MAX_DOCS_PER_TYPE, INCOME_DOCS_REQUIRED } = require('../utils/incomeDocs');
+const { INCOME_DOC_TYPES, INCOME_SLOTS, INCOME_DOCS_REQUIRED } = require('../utils/incomeDocs');
+const { readApartment } = require('../utils/apartmentDetails');
 
 // Cached, CDN-friendly proxy for listing photos — see utils/imageProxy.js.
 router.get('/img/:name', proxyImage);
@@ -795,7 +796,7 @@ router.get('/apply-now', (req, res) => {
   res.render('public/apply-now', {
     feeCents: APPLICATION_FEE_CENTS,
     incomeDocTypes: INCOME_DOC_TYPES,
-    maxDocsPerType: MAX_DOCS_PER_TYPE,
+    incomeSlots: INCOME_SLOTS,
     incomeDocsRequired: INCOME_DOCS_REQUIRED,
     paymentsEnabled: !!stripe && !!res.app.locals.stripePublishableKey
   });
@@ -806,11 +807,11 @@ router.get('/apply-now', (req, res) => {
 const idFields = idUpload.fields([
   { name: 'id_front', maxCount: 1 },
   { name: 'id_back', maxCount: 1 },
-  ...INCOME_DOC_TYPES.map((t) => ({ name: t.field, maxCount: MAX_DOCS_PER_TYPE }))
+  ...INCOME_SLOTS.map((s) => ({ name: s.field, maxCount: 1 }))
 ]);
 function tooManyFilesMessage(field) {
-  const t = INCOME_DOC_TYPES.find((x) => x.field === field);
-  return t ? `Please upload at most ${MAX_DOCS_PER_TYPE} ${t.one} files.` : 'Unexpected file upload.';
+  const slot = INCOME_SLOTS.find((x) => x.field === field);
+  return slot ? `Please upload one file for ${slot.label}.` : 'Unexpected file upload.';
 }
 function handleIdUpload(req, res, next) {
   idFields(req, res, (err) => {
@@ -845,19 +846,12 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
     const ec_relationship = f('emergency_contact_relationship');
     const idFront = req.files && req.files.id_front && req.files.id_front[0];
     const idBack = req.files && req.files.id_back && req.files.id_back[0];
-    const incomeUploads = INCOME_DOC_TYPES.map((type) => ({ type, files: (req.files && req.files[type.field]) || [] }));
+    const incomeUploads = INCOME_SLOTS.map((slot) => ({ slot, file: req.files && req.files[slot.field] && req.files[slot.field][0] }));
 
     // All fields are mandatory.
     if (!first_name || !last_name || !email || !phone || !birthdate || !ssn_last4 || !social_profile ||
         !ec_name || !ec_phone || !ec_email || !ec_relationship) {
       return res.status(400).json({ error: 'Please fill in all required fields.' });
-    }
-    if (!idFront || !idBack) {
-      return res.status(400).json({ error: 'Please upload both the front and back of your photo ID.' });
-    }
-    const missingIncome = INCOME_DOCS_REQUIRED && incomeUploads.find((u) => !u.files.length);
-    if (missingIncome) {
-      return res.status(400).json({ error: `Please upload your ${missingIncome.type.hint}.` });
     }
     const fieldError = firstError([
       [isName(first_name), 'Please enter a valid first name (letters only, at least 2 characters).'],
@@ -873,6 +867,16 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
       [isText(ec_relationship, 2, 50), 'Please enter the emergency contact relationship (2–50 characters).']
     ]);
     if (fieldError) return res.status(400).json({ error: fieldError });
+    // Same order as the form: apartment, photo ID, then proof of income.
+    const { apartment, error: apartmentError } = readApartment(body);
+    if (apartmentError) return res.status(400).json({ error: apartmentError });
+    if (!idFront || !idBack) {
+      return res.status(400).json({ error: 'Please upload both the front and back of your photo ID.' });
+    }
+    const missingIncome = INCOME_DOCS_REQUIRED && incomeUploads.find((u) => !u.file);
+    if (missingIncome) {
+      return res.status(400).json({ error: `Please upload ${missingIncome.slot.label}.` });
+    }
 
     // Store the sensitive ID images in the private bucket (paths, not public URLs).
     let id_front_path, id_back_path;
@@ -885,18 +889,18 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
     }
 
     // Bank statements and paystubs, kept in the same private bucket.
-    // Stored as [{ path, name, kind }] so the admin sees the original file
-    // names, grouped by type.
+    // Stored as [{ path, name, kind, slot }] so the admin sees the original
+    // file names, grouped by type.
     const income_docs = [];
     try {
-      for (const { type, files } of incomeUploads) {
-        for (const doc of files) {
-          income_docs.push({
-            path: await storePrivateFile(doc, 'pending'),
-            name: String(doc.originalname || 'document').slice(0, 120),
-            kind: type.kind
-          });
-        }
+      for (const { slot, file } of incomeUploads) {
+        if (!file) continue;
+        income_docs.push({
+          path: await storePrivateFile(file, 'pending'),
+          name: String(file.originalname || 'document').slice(0, 120),
+          kind: slot.kind,
+          slot: slot.label
+        });
       }
     } catch (upErr) {
       console.error('Income document upload failed:', upErr.message);
@@ -913,6 +917,7 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
       emergency_contact_phone: ec_phone,
       emergency_contact_email: ec_email,
       emergency_contact_relationship: ec_relationship,
+      apartment,
       id_front_path, id_back_path,
       income_docs,
       // Unguessable reference used in the Stripe Identity return URL, so the

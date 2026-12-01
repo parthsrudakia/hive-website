@@ -137,6 +137,13 @@
                   <div><%= app.invite_room_label || 'Invite' %></div>
                   <% if (app.invite_neighborhood || rent) { %><div class="sub"><%= [app.invite_neighborhood, rent ? '$' + rent.toLocaleString('en-US') + '/mo' : null].filter(Boolean).join(' · ') %></div><% } %>
                   <div class="sub"><%= fmtDay(app.lease_start) %> to <%= fmtDay(app.lease_end) %></div>
+                <% } else if (a.apartment && a.apartment.address) {
+                     var ap = a.apartment;
+                     var fmtYmd = function (v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); return m ? m[2] + '/' + m[3] + '/' + m[1].slice(2) : '?'; };
+                %>
+                  <div><%= ap.address %><%= ap.unit ? ', Apt ' + ap.unit : '' %></div>
+                  <div class="sub"><%= [ap.room ? 'Room ' + ap.room : null, [ap.city, ap.zip].filter(Boolean).join(' ')].filter(Boolean).join(' · ') %></div>
+                  <div class="sub"><%= fmtYmd(ap.start_date) %> to <%= fmtYmd(ap.end_date) %></div>
                 <% } else { %><span class="sub">No invite</span><% } %>
               </td>
               <td>

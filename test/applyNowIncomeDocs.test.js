@@ -1,7 +1,7 @@
 'use strict';
 
-// Apply Now: proof of income is two labelled uploads (bank statements and
-// paystubs), both required, stored with their kind.
+// Apply Now: numbered sections, Apartment Details, and proof of income as
+// four required slots (two bank statements, two paystubs) stored with their kind.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -57,20 +57,25 @@ test.before(async () => {
 
 test.after(() => new Promise((resolve) => server.close(resolve)));
 
-function filledForm({ bank = 2, paystubs = 2 } = {}) {
+function filledForm({ skip = [], apartment = {} } = {}) {
   const fd = new FormData();
   const fields = {
     first_name: 'Dana', last_name: 'Smith', email: 'dana@example.com', phone: '555-123-4567',
     birthdate: '1995-04-02', ssn_last4: '1234', social_profile: 'https://linkedin.com/in/dana',
     emergency_contact_name: 'Sam Smith', emergency_contact_phone: '555-987-6543',
-    emergency_contact_email: 'sam@example.com', emergency_contact_relationship: 'Parent'
+    emergency_contact_email: 'sam@example.com', emergency_contact_relationship: 'Parent',
+    apartment_address: '628 Summit Ave', apartment_unit: '1504', apartment_room: '2',
+    apartment_city: 'Jersey City', apartment_zip: '07306',
+    apartment_start: '2027-01-01', apartment_end: '2027-12-31',
+    ...apartment
   };
   for (const [k, v] of Object.entries(fields)) fd.append(k, v);
   const pdf = (name) => new File([Buffer.from('%PDF-1.4 test')], name, { type: 'application/pdf' });
   fd.append('id_front', pdf('front.pdf'));
   fd.append('id_back', pdf('back.pdf'));
-  for (let i = 1; i <= bank; i++) fd.append('bank_statements', pdf(`statement-${i}.pdf`));
-  for (let i = 1; i <= paystubs; i++) fd.append('paystubs', pdf(`paystub-${i}.pdf`));
+  for (const field of ['bank_statement_1', 'bank_statement_2', 'paystub_1', 'paystub_2']) {
+    if (!skip.includes(field)) fd.append(field, pdf(`${field}.pdf`));
+  }
   return fd;
 }
 
@@ -80,50 +85,79 @@ async function submit(fd) {
   return { status: res.status, body: await res.json() };
 }
 
-test('the form shows two required uploads with their hints and no "Optional" wording', async () => {
+test('the form has the five numbered sections and none of the removed texts', async () => {
   const html = await (await fetch(`${baseUrl}/apply-now`)).text();
-  const section = html.slice(html.indexOf('Proof of Income'), html.indexOf('Emergency Contact'));
-  assert.match(section, /<label for="bank_statements">Bank Statements <span class="required">\*<\/span><\/label>/);
-  assert.match(section, /<label for="paystubs">Paystubs <span class="required">\*<\/span><\/label>/);
-  assert.match(section, /name="bank_statements"[^>]*multiple required>/);
-  assert.match(section, /name="paystubs"[^>]*multiple required>/);
-  assert.match(section, />2 recent bank statements</);
-  assert.match(section, />2 recent paystubs</);
-  assert.doesNotMatch(section, /Optional/);
-  assert.doesNotMatch(section, /under 4&nbsp;MB in total/);
-  assert.doesNotMatch(html, /name="income_docs"/);
+  const titles = [...html.matchAll(/<span class="step-num">(\d)<\/span><h3>([^<]+)<\/h3>/g)].map((m) => `${m[1]} ${m[2]}`);
+  assert.deepEqual(titles, ['1 Personal Info', '2 Apartment Details', '3 Identity Verification', '4 Proof of Income', '5 Emergency Contact']);
+  for (const name of ['apartment_address', 'apartment_unit', 'apartment_room', 'apartment_city', 'apartment_zip', 'apartment_start', 'apartment_end']) {
+    assert.match(html, new RegExp(`name="${name}"[^>]*required`), name);
+  }
+  assert.doesNotMatch(html, /Tell us about yourself below/);
+  assert.doesNotMatch(html, /You must be 18 or older to apply/);
+  assert.doesNotMatch(html, /Upload a clear photo of the front and back/);
+  assert.doesNotMatch(html, /Select up to/);
+  assert.doesNotMatch(html, /\(Optional\)/);
 });
 
-test('refuses an application without paystubs', async () => {
-  const { status, body } = await submit(filledForm({ paystubs: 0 }));
+test('proof of income has four required slots under their two headings', async () => {
+  const html = await (await fetch(`${baseUrl}/apply-now`)).text();
+  const section = html.slice(html.indexOf('<h3>Proof of Income'), html.indexOf('<h3>Emergency Contact'));
+  const labels = [...section.matchAll(/<span class="upload-label">([^<]+)</g)].map((m) => m[1].trim());
+  assert.deepEqual(labels, ['Bank Statement 1', 'Bank Statement 2', 'Paystub 1', 'Paystub 2']);
+  for (const field of ['bank_statement_1', 'bank_statement_2', 'paystub_1', 'paystub_2']) {
+    assert.match(section, new RegExp(`name="${field}"[^>]*required>`), field);
+  }
+  assert.match(section, /Bank Statements<\/div>\s*<p class="field-hint">2 recent bank statements<\/p>/);
+  assert.match(section, /Paystubs<\/div>\s*<p class="field-hint">2 recent paystubs<\/p>/);
+  assert.doesNotMatch(html, /name="income_docs"|name="paystubs"|name="bank_statements"/);
+});
+
+test('refuses an application missing one slot', async () => {
+  const { status, body } = await submit(filledForm({ skip: ['paystub_2'] }));
   assert.equal(status, 400);
-  assert.equal(body.error, 'Please upload your 2 recent paystubs.');
+  assert.equal(body.error, 'Please upload Paystub 2.');
 });
 
-test('refuses an application without bank statements', async () => {
-  const { status, body } = await submit(filledForm({ bank: 0 }));
+test('refuses two files in one slot', async () => {
+  const fd = filledForm();
+  fd.append('bank_statement_1', new File([Buffer.from('%PDF-1.4 x')], 'extra.pdf', { type: 'application/pdf' }));
+  const { status, body } = await submit(fd);
   assert.equal(status, 400);
-  assert.equal(body.error, 'Please upload your 2 recent bank statements.');
+  assert.equal(body.error, 'Please upload one file for Bank Statement 1.');
 });
 
-test('refuses more than 3 files of one type', async () => {
-  const { status, body } = await submit(filledForm({ bank: 4 }));
-  assert.equal(status, 400);
-  assert.equal(body.error, 'Please upload at most 3 bank statement files.');
+test('checks the apartment details', async () => {
+  const cases = [
+    [{ apartment_room: '' }, 'Please fill in all the apartment details.'],
+    [{ apartment_zip: '7306' }, 'Please enter a valid 5-digit Zip Code.'],
+    [{ apartment_start: '2027-02-30' }, 'Please enter valid start and end dates.'],
+    [{ apartment_end: '2026-12-31' }, 'The end date must be after the start date.']
+  ];
+  for (const [apartment, message] of cases) {
+    const { status, body } = await submit(filledForm({ apartment }));
+    assert.equal(status, 400, message);
+    assert.equal(body.error, message);
+  }
 });
 
-test('stores each file with its kind, bank statements first', async () => {
+test('stores the apartment details and each file with its kind and slot', async () => {
   queries.length = 0;
-  const { status, body } = await submit(filledForm({ bank: 2, paystubs: 1 }));
+  const { status, body } = await submit(filledForm());
   assert.equal(status, 200);
   assert.equal(body.clientSecret, 'cs_secret_1');
   const insert = queries.find((q) => /INSERT INTO tenant_applications/.test(q.sql));
-  const docs = insert.params[3].income_docs;
-  assert.deepEqual(docs.map((d) => [d.name, d.kind]), [
-    ['statement-1.pdf', 'bank_statement'],
-    ['statement-2.pdf', 'bank_statement'],
-    ['paystub-1.pdf', 'paystub']
+  const answers = insert.params[3];
+  assert.deepEqual(answers.income_docs.map((d) => [d.name, d.kind, d.slot]), [
+    ['bank_statement_1.pdf', 'bank_statement', 'Bank Statement 1'],
+    ['bank_statement_2.pdf', 'bank_statement', 'Bank Statement 2'],
+    ['paystub_1.pdf', 'paystub', 'Paystub 1'],
+    ['paystub_2.pdf', 'paystub', 'Paystub 2']
   ]);
+  assert.deepEqual(answers.apartment, {
+    address: '628 Summit Ave', unit: '1504', room: '2', city: 'Jersey City', zip: '07306',
+    start_date: '2027-01-01', end_date: '2027-12-31'
+  });
+  const docs = answers.income_docs;
   assert.ok(docs.every((d) => d.path.startsWith('pending/')));
 });
 
@@ -148,7 +182,7 @@ test('the admin list labels files as statements and paystubs, linking the right 
     applications: [{
       id: 9, full_name: 'Dana Smith', email: 'dana@example.com', phone: '555-123-4567',
       amount_cents: 2000, paid_at: new Date('2026-12-01T15:00:00Z'), identity_status: 'not_started',
-      answers: { income_docs: [
+      answers: { apartment: { address: '628 Summit Ave', unit: '1504', room: '2', city: 'Jersey City', zip: '07306', start_date: '2027-01-01', end_date: '2027-12-31' }, income_docs: [
         { path: 'p/1.pdf', name: 'march.pdf', kind: 'bank_statement' },
         { path: 'p/2.pdf', name: 'stub.pdf', kind: 'paystub' },
         { path: 'p/3.jpg', name: 'april.jpg', kind: 'bank_statement' }
@@ -160,4 +194,7 @@ test('the admin list labels files as statements and paystubs, linking the right 
   assert.match(html, /doc\/0', true, this\.dataset\.label\)">Statement 1</);
   assert.match(html, /doc\/2', false, this\.dataset\.label\)">Statement 2</);
   assert.match(html, /doc\/1', true, this\.dataset\.label\)">Paystub 1</);
+  assert.match(html, /628 Summit Ave, Apt 1504/);
+  assert.match(html, /Room 2 · Jersey City 07306/);
+  assert.match(html, /01\/01\/27 to 12\/31\/27/);
 });

@@ -7,6 +7,7 @@ const { sendMail, confirmationHtml, NOTIFY_EMAIL } = require('./mailer');
 const { completeApplication } = require('./portalApplications');
 const { SITE_URL } = require('./seo');
 const { groupIncomeDocs, INCOME_DOC_TYPES } = require('./incomeDocs');
+const { apartmentSummary } = require('./apartmentDetails');
 
 const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -68,6 +69,9 @@ async function finalizePaidApplication(session) {
           ${row('Last Name', a.last_name)}
           ${row('Email', app.email)}
           ${row('Phone', app.phone)}
+          ${row('Apartment', a.apartment ? escapeHtml(apartmentSummary(a.apartment)) : null)}
+          ${row('Start Date', a.apartment ? escapeHtml(a.apartment.start_date) : null)}
+          ${row('End Date', a.apartment ? escapeHtml(a.apartment.end_date) : null)}
           ${row('Birthdate', a.birthdate)}
           ${row('SSN (last 4)', a.ssn_last4 ? `***-**-${a.ssn_last4}` : null)}
           ${row('LinkedIn / Instagram', a.social_profile ? `<a href="${a.social_profile.startsWith('http') ? a.social_profile : 'https://' + a.social_profile}" style="color:#d4920b;">${a.social_profile}</a>` : null)}
