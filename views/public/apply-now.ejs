@@ -174,6 +174,7 @@ body {
 }
 .form-group input[type="file"]::file-selector-button:hover { background: var(--accent-dark); }
 .field-hint { font-size: 0.78rem; font-weight: 300; color: var(--muted); line-height: 1.5; margin-top: -12px; }
+.form-group .field-hint { margin-top: 0; }
 .form-section-label {
   font-family: var(--serif); font-size: 1.25rem; font-weight: 400; color: var(--ink);
   padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--warm);
@@ -360,12 +361,16 @@ body {
         </div>
         <p class="field-hint">Upload a clear photo of the front and back of a government-issued ID (JPEG, PNG or PDF). Photos are resized automatically; PDFs must be under 2&nbsp;MB each. Your ID is stored securely and never shared publicly.</p>
 
-        <div class="form-section-label">Proof of Income (Optional)</div>
-        <div class="form-group">
-          <label>Bank Statements / Pay Stubs</label>
-          <input type="file" name="income_docs" id="income-docs" accept="image/*,application/pdf" multiple>
+        <div class="form-section-label">Proof of Income</div>
+        <div class="form-row">
+          <% incomeDocTypes.forEach(function (t) { %>
+          <div class="form-group">
+            <label for="<%= t.field %>"><%= t.label %><% if (incomeDocsRequired) { %> <span class="required">*</span><% } %></label>
+            <input type="file" name="<%= t.field %>" id="<%= t.field %>" accept="image/*,application/pdf" multiple<% if (incomeDocsRequired) { %> required<% } %>>
+            <p class="field-hint"><%= t.hint %></p>
+          </div>
+          <% }); %>
         </div>
-        <p class="field-hint">Optional. Select up to <%= maxIncomeDocs %> files at once: recent bank statements, pay stubs, or both (JPEG, PNG or PDF). Photos are resized automatically; PDFs can't be, so keep all your files under 4&nbsp;MB in total. Stored securely and never shared publicly.</p>
 
         <div class="form-section-label">Emergency Contact</div>
         <div class="form-row">
@@ -514,7 +519,8 @@ if (navMobile) {
   // the browser can't decode are sent as-is and caught by the size check below.
   var MAX_TOTAL_UPLOAD = 4 * 1024 * 1024;
   var SKIP_COMPRESS_UNDER = 900 * 1024;
-  var MAX_INCOME_DOCS = <%= maxIncomeDocs %>;
+  var MAX_DOCS_PER_TYPE = <%= maxDocsPerType %>;
+  var INCOME_FIELDS = <%- JSON.stringify(incomeDocTypes.map(function (t) { return { field: t.field, one: t.one }; })) %>;
   var TOO_LARGE_MSG = 'Your files are too large to upload together. Photos are resized automatically, so this is usually caused by large PDFs. Please keep all files under 4 MB in total (or upload photos instead of PDFs), then try again.';
 
   function shrinkImage(file, maxDim, quality) {
@@ -570,14 +576,16 @@ if (navMobile) {
         fd.set(field, prepared, prepared.name);
         total += prepared.size;
       }
-      // Optional bank statements / pay stubs: same treatment, many files.
-      var docs = fd.getAll('income_docs').filter(function (d) { return d instanceof File && d.size; });
-      fd.delete('income_docs');
-      if (docs.length > MAX_INCOME_DOCS) { showError('Please upload at most ' + MAX_INCOME_DOCS + ' bank statement / pay stub files.'); submitBtn.disabled = false; submitBtn.textContent = 'Continue to Payment'; return; }
-      for (var doc of docs) {
-        var preparedDoc = await prepareUpload(doc);
-        fd.append('income_docs', preparedDoc, preparedDoc.name);
-        total += preparedDoc.size;
+      // Bank statements and paystubs: same treatment, a few files each.
+      for (var spec of INCOME_FIELDS) {
+        var docs = fd.getAll(spec.field).filter(function (d) { return d instanceof File && d.size; });
+        fd.delete(spec.field);
+        if (docs.length > MAX_DOCS_PER_TYPE) { showError('Please upload at most ' + MAX_DOCS_PER_TYPE + ' ' + spec.one + ' files.'); submitBtn.disabled = false; submitBtn.textContent = 'Continue to Payment'; return; }
+        for (var doc of docs) {
+          var preparedDoc = await prepareUpload(doc);
+          fd.append(spec.field, preparedDoc, preparedDoc.name);
+          total += preparedDoc.size;
+        }
       }
       if (total > MAX_TOTAL_UPLOAD) { showError(TOO_LARGE_MSG); submitBtn.disabled = false; submitBtn.textContent = 'Continue to Payment'; return; }
 

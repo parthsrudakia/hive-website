@@ -31,6 +31,7 @@ const {
   marketMatchesListing
 } = require('../utils/markets');
 const { PUBLIC_LISTING_SQL } = require('../utils/listingVisibility');
+const { INCOME_DOC_TYPES, MAX_DOCS_PER_TYPE, INCOME_DOCS_REQUIRED } = require('../utils/incomeDocs');
 
 // Cached, CDN-friendly proxy for listing photos — see utils/imageProxy.js.
 router.get('/img/:name', proxyImage);
@@ -793,24 +794,29 @@ router.post('/apply', applyLimiter, async (req, res) => {
 router.get('/apply-now', (req, res) => {
   res.render('public/apply-now', {
     feeCents: APPLICATION_FEE_CENTS,
-    maxIncomeDocs: MAX_INCOME_DOCS,
+    incomeDocTypes: INCOME_DOC_TYPES,
+    maxDocsPerType: MAX_DOCS_PER_TYPE,
+    incomeDocsRequired: INCOME_DOCS_REQUIRED,
     paymentsEnabled: !!stripe && !!res.app.locals.stripePublishableKey
   });
 });
 
 // Parse the two ID files (multipart), converting multer errors into JSON.
-// Optional proof-of-income files (bank statements / pay stubs) ride along too.
-const MAX_INCOME_DOCS = 6;
+// Proof of income (bank statements and paystubs) rides along too.
 const idFields = idUpload.fields([
   { name: 'id_front', maxCount: 1 },
   { name: 'id_back', maxCount: 1 },
-  { name: 'income_docs', maxCount: MAX_INCOME_DOCS }
+  ...INCOME_DOC_TYPES.map((t) => ({ name: t.field, maxCount: MAX_DOCS_PER_TYPE }))
 ]);
+function tooManyFilesMessage(field) {
+  const t = INCOME_DOC_TYPES.find((x) => x.field === field);
+  return t ? `Please upload at most ${MAX_DOCS_PER_TYPE} ${t.one} files.` : 'Unexpected file upload.';
+}
 function handleIdUpload(req, res, next) {
   idFields(req, res, (err) => {
     if (err) {
       const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be 4 MB or smaller.'
-        : err.code === 'LIMIT_UNEXPECTED_FILE' ? `Please upload at most ${MAX_INCOME_DOCS} bank statement / pay stub files.`
+        : err.code === 'LIMIT_UNEXPECTED_FILE' ? tooManyFilesMessage(err.field)
         : (err.message || 'File upload failed.');
       return res.status(400).json({ error: msg });
     }
@@ -839,7 +845,7 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
     const ec_relationship = f('emergency_contact_relationship');
     const idFront = req.files && req.files.id_front && req.files.id_front[0];
     const idBack = req.files && req.files.id_back && req.files.id_back[0];
-    const incomeDocs = (req.files && req.files.income_docs) || [];
+    const incomeUploads = INCOME_DOC_TYPES.map((type) => ({ type, files: (req.files && req.files[type.field]) || [] }));
 
     // All fields are mandatory.
     if (!first_name || !last_name || !email || !phone || !birthdate || !ssn_last4 || !social_profile ||
@@ -848,6 +854,10 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
     }
     if (!idFront || !idBack) {
       return res.status(400).json({ error: 'Please upload both the front and back of your photo ID.' });
+    }
+    const missingIncome = INCOME_DOCS_REQUIRED && incomeUploads.find((u) => !u.files.length);
+    if (missingIncome) {
+      return res.status(400).json({ error: `Please upload your ${missingIncome.type.hint}.` });
     }
     const fieldError = firstError([
       [isName(first_name), 'Please enter a valid first name (letters only, at least 2 characters).'],
@@ -874,19 +884,23 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
       return res.status(500).json({ error: 'Could not upload your photo ID. Please try again.' });
     }
 
-    // Optional bank statements / pay stubs, kept in the same private bucket.
-    // Stored as [{ path, name }] so the admin sees the original file names.
+    // Bank statements and paystubs, kept in the same private bucket.
+    // Stored as [{ path, name, kind }] so the admin sees the original file
+    // names, grouped by type.
     const income_docs = [];
     try {
-      for (const doc of incomeDocs) {
-        income_docs.push({
-          path: await storePrivateFile(doc, 'pending'),
-          name: String(doc.originalname || 'document').slice(0, 120)
-        });
+      for (const { type, files } of incomeUploads) {
+        for (const doc of files) {
+          income_docs.push({
+            path: await storePrivateFile(doc, 'pending'),
+            name: String(doc.originalname || 'document').slice(0, 120),
+            kind: type.kind
+          });
+        }
       }
     } catch (upErr) {
       console.error('Income document upload failed:', upErr.message);
-      return res.status(500).json({ error: 'Could not upload your bank statements / pay stubs. Please try again.' });
+      return res.status(500).json({ error: 'Could not upload your bank statements / paystubs. Please try again.' });
     }
 
     const full_name = `${first_name} ${last_name}`;

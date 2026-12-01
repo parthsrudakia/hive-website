@@ -926,7 +926,7 @@ router.post('/paid-applications/:id/retry-agreement', requireAdmin, async (req, 
   res.redirect('/admin/paid-applications');
 });
 
-// Same idea for the optional bank statements / pay stubs (by position).
+// Same idea for the bank statements and paystubs (by position in income_docs).
 router.get('/paid-applications/:id/doc/:index', requireAdmin, async (req, res) => {
   try {
     const index = parseInt(req.params.index, 10);
