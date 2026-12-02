@@ -33,6 +33,7 @@ const {
 const { PUBLIC_LISTING_SQL } = require('../utils/listingVisibility');
 const { INCOME_DOC_TYPES, INCOME_SLOTS, INCOME_DOCS_REQUIRED } = require('../utils/incomeDocs');
 const { readApartment } = require('../utils/apartmentDetails');
+const { checkApplyLogin, hasApplyAccess } = require('../utils/applyAccess');
 
 // Cached, CDN-friendly proxy for listing photos — see utils/imageProxy.js.
 router.get('/img/:name', proxyImage);
@@ -206,6 +207,30 @@ const applyNowLimiter = rateLimit({
 });
 
 // Landlord / partner inquiry form (POST /partners/apply).
+// Apply Now sign-in: slows down password guessing.
+const applyLoginLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new PgRateLimitStore({ prefix: 'apply-login', windowMs: FIFTEEN_MIN }),
+  handler: (req, res) => res.status(429).render('public/apply-now', applyNowLocals(res, 'login', {
+    error: 'Too many sign-in attempts. Please wait a few minutes and try again.'
+  }))
+});
+
+// Apply Now "Request Access" form.
+const accessRequestLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new PgRateLimitStore({ prefix: 'access-request', windowMs: FIFTEEN_MIN }),
+  handler: (req, res) => res.status(429).render('public/apply-now', applyNowLocals(res, 'request', {
+    error: 'Too many requests from your network. Please wait a few minutes and try again.'
+  }))
+});
+
 const landlordLimiter = rateLimit({
   windowMs: FIFTEEN_MIN,
   max: 5,
@@ -255,7 +280,8 @@ const idUpload = multer({
 });
 
 // Outbound mail helpers shared with the Stripe webhook handler.
-const { sendMail, confirmationHtml, NOTIFY_EMAIL } = require('../utils/mailer');
+const { sendMail, confirmationHtml, NOTIFY_EMAIL, PAID_APP_NOTIFY_EMAILS } = require('../utils/mailer');
+const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const { finalizePaidApplication, sendAgreementsAfterPayment } = require('../utils/tenantApplication');
 
 // --- Form field validation ---------------------------------------------
@@ -792,15 +818,128 @@ router.post('/apply', applyLimiter, async (req, res) => {
 // which verifies payment, finalizes the application, and emails confirmations.
 // =====================================================================
 
-router.get('/apply-now', (req, res) => {
-  res.render('public/apply-now', {
+// Apply Now is behind a shared sign-in (utils/applyAccess.js). The same page
+// renders one of four views: 'login', 'request' (Request Access form),
+// 'requested' (thank-you) or 'form' (the application itself).
+const ACCESS_REQUEST_CITIES = [...MARKET_LIST.map((m) => m.name), 'Other'];
+
+function applyNowLocals(res, view, extra = {}) {
+  return Object.assign({
+    view,
+    error: null,
+    prefill: {},
+    accessCities: ACCESS_REQUEST_CITIES,
     feeCents: APPLICATION_FEE_CENTS,
     incomeDocTypes: INCOME_DOC_TYPES,
     incomeSlots: INCOME_SLOTS,
     incomeDocsRequired: INCOME_DOCS_REQUIRED,
     paymentsEnabled: !!stripe && !!res.app.locals.stripePublishableKey
-  });
+  }, extra);
+}
+
+router.get('/apply-now', (req, res) => {
+  res.render('public/apply-now', applyNowLocals(res, hasApplyAccess(req) ? 'form' : 'login'));
 });
+
+router.post('/apply-now/login', applyLoginLimiter, (req, res) => {
+  const { ok, configured } = checkApplyLogin(req.body.username, req.body.password);
+  if (!configured) console.error('[apply-now] APPLY_NOW_USERNAME / APPLY_NOW_PASSWORD are not set; nobody can sign in.');
+  if (!ok) {
+    return res.status(401).render('public/apply-now', applyNowLocals(res, 'login', {
+      error: "That username or password isn't right. If you haven't been given one, request access below.",
+      prefill: { username: String(req.body.username || '').slice(0, 100) }
+    }));
+  }
+  req.session.applyNowAccess = true;
+  req.session.save(() => res.redirect(303, '/apply-now'));
+});
+
+router.get('/apply-now/request-access', (req, res) => {
+  res.render('public/apply-now', applyNowLocals(res, 'request'));
+});
+
+const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new Date(`${v}T00:00:00Z`).getTime())
+  && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+
+router.post('/apply-now/request-access', accessRequestLimiter, async (req, res) => {
+  const b = req.body || {};
+  const prefill = {
+    full_name: String(b.full_name || '').trim().slice(0, 100),
+    email: String(b.email || '').trim().slice(0, 200),
+    city: String(b.city || ''),
+    start_date: String(b.start_date || ''),
+    end_date: String(b.end_date || ''),
+    budget: String(b.budget || '').trim().slice(0, 20)
+  };
+  const rerender = (status, error) => res.status(status).render('public/apply-now', applyNowLocals(res, 'request', { error, prefill }));
+
+  const guard = await checkFormGuards(req);
+  if (guard.verdict === 'spam') {
+    // Fake success: don't save or email, and don't tell the bot which check tripped.
+    console.warn(`[formGuard] Dropped /apply-now/request-access submission (${guard.reason}) from ${req.ip}`);
+    return res.render('public/apply-now', applyNowLocals(res, 'requested', { prefill }));
+  }
+  if (guard.verdict === 'retry') return rerender(400, guard.message);
+
+  const budget = parseInt(prefill.budget.replace(/[^0-9]/g, ''), 10);
+  const error = firstError([
+    [isName(prefill.full_name), 'Please enter your full name (letters only, at least 2 characters).'],
+    [isEmail(prefill.email), 'Please enter a valid email address.'],
+    [ACCESS_REQUEST_CITIES.includes(prefill.city), 'Please choose a city.'],
+    [isYmd(prefill.start_date) && isYmd(prefill.end_date), 'Please enter valid start and end dates.'],
+    [!isYmd(prefill.start_date) || !isYmd(prefill.end_date) || prefill.end_date > prefill.start_date, 'The end date must be after the start date.'],
+    [Number.isFinite(budget) && budget >= 100 && budget <= 100000, 'Please enter your monthly budget in dollars.']
+  ]);
+  if (error) return rerender(400, error);
+
+  const budgetText = `$${budget.toLocaleString('en-US')} per month`;
+  try {
+    // Lands in the admin Applications tab as an "Access request".
+    await pool.query(
+      `INSERT INTO applications (full_name, email, property, move_in, move_out, about, source)
+       VALUES ($1, $2, $3, $4, $5, $6, 'access_request')`,
+      [prefill.full_name, prefill.email, prefill.city, prefill.start_date, prefill.end_date, `Budget: ${budgetText}`]
+    );
+  } catch (err) {
+    console.error('Access request save failed:', err);
+    return rerender(500, 'Something went wrong saving your request. Please try again.');
+  }
+
+  // Tell the team, and confirm to the requester (best-effort).
+  try {
+    await sendMail({
+      to: PAID_APP_NOTIFY_EMAILS,
+      replyTo: prefill.email,
+      subject: `Apply Now access request: ${prefill.full_name}`,
+      html: `<p><strong>${escapeHtml(prefill.full_name)}</strong> asked for access to the application.</p>
+        <p>Email: ${escapeHtml(prefill.email)}<br>City: ${escapeHtml(prefill.city)}<br>
+        Dates: ${escapeHtml(prefill.start_date)} to ${escapeHtml(prefill.end_date)}<br>Budget: ${escapeHtml(budgetText)}</p>
+        <p>It's in the admin Applications tab, where you can reply with the sign-in details if they're approved.</p>`
+    });
+  } catch (mailErr) {
+    console.error('[mail] Access request notification failed:', mailErr.message);
+  }
+  try {
+    await sendMail({
+      to: prefill.email,
+      subject: 'We got your Hive access request',
+      html: confirmationHtml(`Thanks, ${prefill.full_name}!`, [
+        "We got your request to apply with Hive. Our team will review it and get back to you by email."
+      ])
+    });
+  } catch (mailErr) {
+    console.error('[mail] Access request confirmation failed:', mailErr.message);
+  }
+
+  res.render('public/apply-now', applyNowLocals(res, 'requested', { prefill }));
+});
+
+// The payment step needs the sign-in too, so the gate can't be skipped by
+// posting to it directly.
+function requireApplyAccess(req, res, next) {
+  if (hasApplyAccess(req)) return next();
+  return res.status(401).json({ error: 'Your sign-in has expired. Please refresh the page and sign in again.' });
+}
 
 // Parse the two ID files (multipart), converting multer errors into JSON.
 // Proof of income (bank statements and paystubs) rides along too.
@@ -826,7 +965,7 @@ function handleIdUpload(req, res, next) {
 }
 
 // Create a pending application + an embedded Checkout session.
-router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, res) => {
+router.post('/apply-now/session', applyNowLimiter, requireApplyAccess, handleIdUpload, async (req, res) => {
   try {
     if (!stripe) {
       return res.status(503).json({ error: 'Payments are not configured yet. Please try again later.' });

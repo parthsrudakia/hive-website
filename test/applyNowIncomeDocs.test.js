@@ -1,7 +1,8 @@
 'use strict';
 
-// Apply Now: numbered sections, Apartment Details, and proof of income as
-// four required slots (two bank statements, two paystubs) stored with their kind.
+// Apply Now: the shared sign-in and Request Access form in front of it, then
+// numbered sections, Apartment Details, and proof of income as four optional
+// slots (two bank statements, two paystubs) stored with their kind.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,6 +14,8 @@ process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'income-docs-test-sec
 process.env.SITE_URL = 'https://www.hiveny.com';
 process.env.STRIPE_SECRET_KEY = 'sk_test_fake';
 process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_fake';
+process.env.APPLY_NOW_USERNAME = 'GuestTest';
+process.env.APPLY_NOW_PASSWORD = 'test-only-pass';
 
 function stub(modulePath, exports) {
   const resolved = require.resolve(modulePath);
@@ -20,9 +23,17 @@ function stub(modulePath, exports) {
 }
 
 const queries = [];
+const sessions = new Map(); // a tiny stand-in for the session table
 stub('../db/pool', {
   async query(sql, params = []) {
     queries.push({ sql, params });
+    if (/SELECT sess FROM/.test(sql)) {
+      return { rows: sessions.has(params[0]) ? [{ sess: JSON.parse(sessions.get(params[0])) }] : [] };
+    }
+    if (/\(sess, expire, sid\)/.test(sql)) {
+      sessions.set(params[2], JSON.stringify(params[0]));
+      return { rows: [{ sid: params[2] }] };
+    }
     if (/INSERT INTO tenant_applications/.test(sql)) return { rows: [{ id: 41 }] };
     if (/RETURNING hits/.test(sql)) return { rows: [{ hits: 1, expires_at: new Date(Date.now() + 60000) }] };
     return { rows: [] };
@@ -35,6 +46,9 @@ stub('../utils/storage', {
   ...realStorage,
   storePrivateFile: async (file, prefix) => `${prefix}/file-${++stored}${path.extname(file.originalname)}`
 });
+const sentMail = [];
+const realMailer = require('../utils/mailer');
+stub('../utils/mailer', { ...realMailer, sendMail: async (msg) => { sentMail.push(msg); } });
 const fakeStripe = () => ({
   checkout: { sessions: { create: async () => ({ id: 'cs_test_1', client_secret: 'cs_secret_1' }) } }
 });
@@ -45,6 +59,7 @@ const app = require('../server');
 
 let server;
 let baseUrl;
+let cookie = '';
 
 test.before(async () => {
   await new Promise((resolve) => {
@@ -56,6 +71,116 @@ test.before(async () => {
 });
 
 test.after(() => new Promise((resolve) => server.close(resolve)));
+
+async function signIn(username = 'GuestTest', password = 'test-only-pass') {
+  const res = await fetch(`${baseUrl}/apply-now/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ username, password })
+  });
+  const set = res.headers.getSetCookie().find((c) => c.startsWith('connect.sid='));
+  return { res, cookie: set ? set.split(';')[0] : '' };
+}
+
+function page(pathname, withCookie = cookie) {
+  return fetch(`${baseUrl}${pathname}`, { headers: withCookie ? { cookie: withCookie } : {} });
+}
+
+test('Apply Now shows the sign-in, not the form, until you sign in', async () => {
+  const html = await (await page('/apply-now', '')).text();
+  assert.match(html, /<h2>Sign <em>In\.<\/em><\/h2>/);
+  assert.match(html, /name="username"[^>]*required/);
+  assert.match(html, /name="password" id="apply-password" required/);
+  assert.match(html, /href="\/apply-now\/request-access">Request Access</);
+  assert.doesNotMatch(html, /<form class="apply-form" id="apply-form"|<input type="file"|<script src="https:\/\/js\.stripe\.com/);
+});
+
+test('a wrong password is refused', async () => {
+  const { res, cookie: c } = await signIn('GuestTest', 'nope');
+  assert.equal(res.status, 401);
+  assert.match(await res.text(), /That username or password isn&#39;t right/);
+  const html = await (await page('/apply-now', c)).text();
+  assert.doesNotMatch(html, /<form class="apply-form" id="apply-form"/);
+});
+
+test('the shared login opens the form (username in any case)', async () => {
+  const { res, cookie: c } = await signIn('guesttest', 'test-only-pass');
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), '/apply-now');
+  cookie = c;
+  const html = await (await page('/apply-now')).text();
+  assert.match(html, /<form class="apply-form" id="apply-form"/);
+});
+
+test('nobody can sign in when the login is not set on the server', async () => {
+  const saved = process.env.APPLY_NOW_PASSWORD;
+  delete process.env.APPLY_NOW_PASSWORD;
+  try {
+    const { res } = await signIn('GuestTest', '');
+    assert.equal(res.status, 401);
+  } finally {
+    process.env.APPLY_NOW_PASSWORD = saved;
+  }
+});
+
+test('the payment step refuses anyone not signed in', async () => {
+  const res = await fetch(`${baseUrl}/apply-now/session`, { method: 'POST', body: filledForm() });
+  assert.equal(res.status, 401);
+  assert.match((await res.json()).error, /sign in again/);
+});
+
+test('Request Access asks for name, email, city, dates and budget', async () => {
+  const html = await (await page('/apply-now/request-access', '')).text();
+  for (const name of ['full_name', 'email', 'budget', 'start_date', 'end_date']) {
+    assert.match(html, new RegExp(`name="${name}"[^>]*required`), name);
+  }
+  assert.match(html, /<select name="city" id="ra-city" required>/);
+  for (const city of ['New York', 'Jersey City', 'Hoboken', 'Other']) assert.match(html, new RegExp(`<option value="${city}"`));
+});
+
+function requestBody(overrides = {}) {
+  const { mintFormToken } = require('../utils/formGuard');
+  const realNow = Date.now;
+  Date.now = () => realNow() - 10000; // as if the page was opened 10s ago
+  const form_ts = mintFormToken();
+  Date.now = realNow;
+  return new URLSearchParams({
+    form_ts, company_website: '', full_name: 'Riya Shah', email: 'riya@example.com',
+    city: 'Jersey City', start_date: '2027-02-01', end_date: '2027-07-31', budget: '$1,800',
+    ...overrides
+  });
+}
+
+test('a Request Access submission is saved for the team and both emails go out', async () => {
+  queries.length = 0;
+  sentMail.length = 0;
+  const res = await fetch(`${baseUrl}/apply-now/request-access`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: requestBody()
+  });
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /Thanks, Riya Shah\. We got your request/);
+  const insert = queries.find((q) => /INSERT INTO applications/.test(q.sql));
+  assert.match(insert.sql, /'access_request'/);
+  assert.deepEqual(insert.params, ['Riya Shah', 'riya@example.com', 'Jersey City', '2027-02-01', '2027-07-31', 'Budget: $1,800 per month']);
+  assert.equal(sentMail.length, 2);
+  assert.match(sentMail[0].subject, /access request: Riya Shah/);
+  assert.equal(sentMail[1].to, 'riya@example.com');
+});
+
+test('Request Access checks the dates and budget', async () => {
+  for (const [overrides, message] of [
+    [{ end_date: '2027-01-01' }, 'The end date must be after the start date.'],
+    [{ budget: 'abc' }, 'Please enter your monthly budget in dollars.'],
+    [{ city: 'Paris' }, 'Please choose a city.']
+  ]) {
+    const res = await fetch(`${baseUrl}/apply-now/request-access`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: requestBody(overrides)
+    });
+    assert.equal(res.status, 400, message);
+    assert.match(await res.text(), new RegExp(message.replace(/[.$]/g, '\\$&')));
+  }
+});
 
 function filledForm({ skip = [], apartment = {} } = {}) {
   const fd = new FormData();
@@ -80,13 +205,13 @@ function filledForm({ skip = [], apartment = {} } = {}) {
 }
 
 async function submit(fd) {
-  const res = await fetch(`${baseUrl}/apply-now/session`, { method: 'POST', body: fd });
+  const res = await fetch(`${baseUrl}/apply-now/session`, { method: 'POST', body: fd, headers: { cookie } });
   if (!/json/.test(res.headers.get('content-type') || '')) throw new Error(res.status + ' ' + (await res.text()).replace(/\s+/g, ' ').slice(0, 400));
   return { status: res.status, body: await res.json() };
 }
 
 test('the form has the five numbered sections and none of the removed texts', async () => {
-  const html = await (await fetch(`${baseUrl}/apply-now`)).text();
+  const html = await (await page('/apply-now')).text();
   const titles = [...html.matchAll(/<span class="step-num">(\d)<\/span><h3>([^<]+)<\/h3>/g)].map((m) => `${m[1]} ${m[2]}`);
   assert.deepEqual(titles, ['1 Personal Info', '2 Apartment Details', '3 Identity Verification', '4 Proof of Income', '5 Emergency Contact']);
   for (const name of ['apartment_address', 'apartment_unit', 'apartment_room', 'apartment_city', 'apartment_zip', 'apartment_start', 'apartment_end']) {
@@ -99,23 +224,34 @@ test('the form has the five numbered sections and none of the removed texts', as
   assert.doesNotMatch(html, /\(Optional\)/);
 });
 
-test('proof of income has four required slots under their two headings', async () => {
-  const html = await (await fetch(`${baseUrl}/apply-now`)).text();
+test('proof of income has four optional slots under their two headings', async () => {
+  const html = await (await page('/apply-now')).text();
   const section = html.slice(html.indexOf('<h3>Proof of Income'), html.indexOf('<h3>Emergency Contact'));
   const labels = [...section.matchAll(/<span class="upload-label">([^<]+)</g)].map((m) => m[1].trim());
   assert.deepEqual(labels, ['Bank Statement 1', 'Bank Statement 2', 'Paystub 1', 'Paystub 2']);
   for (const field of ['bank_statement_1', 'bank_statement_2', 'paystub_1', 'paystub_2']) {
-    assert.match(section, new RegExp(`name="${field}"[^>]*required>`), field);
+    assert.match(section, new RegExp(`name="${field}" id="${field}" accept="image/\\*,application/pdf">`), field);
   }
+  assert.doesNotMatch(section, /required|<span class="required">/);
   assert.match(section, /Bank Statements<\/div>\s*<p class="field-hint">2 recent bank statements<\/p>/);
   assert.match(section, /Paystubs<\/div>\s*<p class="field-hint">2 recent paystubs<\/p>/);
   assert.doesNotMatch(html, /name="income_docs"|name="paystubs"|name="bank_statements"/);
 });
 
-test('refuses an application missing one slot', async () => {
-  const { status, body } = await submit(filledForm({ skip: ['paystub_2'] }));
-  assert.equal(status, 400);
-  assert.equal(body.error, 'Please upload Paystub 2.');
+test('a student can pay without any bank statements or paystubs', async () => {
+  queries.length = 0;
+  const { status } = await submit(filledForm({ skip: ['bank_statement_1', 'bank_statement_2', 'paystub_1', 'paystub_2'] }));
+  assert.equal(status, 200);
+  const insert = queries.find((q) => /INSERT INTO tenant_applications/.test(q.sql));
+  assert.deepEqual(insert.params[3].income_docs, []);
+});
+
+test('some documents and not others is fine too', async () => {
+  queries.length = 0;
+  const { status } = await submit(filledForm({ skip: ['bank_statement_2', 'paystub_1', 'paystub_2'] }));
+  assert.equal(status, 200);
+  const insert = queries.find((q) => /INSERT INTO tenant_applications/.test(q.sql));
+  assert.deepEqual(insert.params[3].income_docs.map((d) => d.slot), ['Bank Statement 1']);
 });
 
 test('refuses two files in one slot', async () => {

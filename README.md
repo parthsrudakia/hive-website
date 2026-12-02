@@ -70,6 +70,8 @@ See `.env.example` for the full list. Key variables:
 | `RESEND_API_KEY` | Yes | Resend API key for all outbound mail |
 | `MAIL_FROM` / `NOTIFY_EMAIL` | No | Sender identity and the inbox that receives landlord-inquiry, contact, and paid-application notifications (default `parth.rudakia@hiveny.com`) |
 | `PAID_APP_CC_EMAILS` | No | Extra comma-separated recipients for the paid-application and identity-verified emails, on top of `NOTIFY_EMAIL` (default `vdutta1485@hotmail.com`; empty string = none) |
+| `APPLY_NOW_USERNAME` | Yes | Shared username approved applicants use to open the Apply Now form (case doesn't matter). Without it and `APPLY_NOW_PASSWORD`, nobody can sign in |
+| `APPLY_NOW_PASSWORD` | Yes | Shared password for the Apply Now sign-in. Change it to cut off old access |
 | `REPLY_DOMAIN` / `RESEND_WEBHOOK_SECRET` | No | Inbound applicant replies into the admin panel (see below) |
 | `ANTHROPIC_API_KEY` | No | Enables the "Rewrite with AI" button in the admin reply popup (Claude, via the Anthropic SDK) |
 | `GOOGLE_API_KEY` | No | Google Drive API key for bulk image imports |

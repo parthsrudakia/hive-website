@@ -7,7 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
-<script src="https://js.stripe.com/v3/"></script>
+<% if (view === 'form') { %><script src="https://js.stripe.com/v3/"></script><% } %>
 <style>
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -175,6 +175,29 @@ body {
 .form-group input[type="file"]::file-selector-button:hover { background: var(--accent-dark); }
 .field-hint { font-size: 0.78rem; font-weight: 300; color: var(--muted); line-height: 1.5; margin-top: -12px; }
 .form-group .field-hint { margin-top: 0; }
+
+/* Sign-in and Request Access views */
+.gate-view .apply-form { margin-top: 28px; }
+.form-error.gate-error { display: block; margin-top: 20px; }
+.apply-card .apply-submit { align-self: flex-start; }
+.form-group select {
+  font-family: var(--sans); font-size: 0.92rem; color: var(--ink);
+  padding: 14px 16px; border: 1px solid var(--warm); background: var(--white);
+  border-radius: 0; outline: none; transition: border-color 0.3s;
+}
+.form-group select:focus { border-color: var(--accent-text); }
+.gate-alt {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px;
+  margin-top: 28px; font-size: 0.9rem; color: var(--muted);
+}
+.gate-alt-btn {
+  display: inline-flex; align-items: center; align-self: flex-start;
+  padding: 12px 26px; border: 1px solid var(--ink); color: var(--ink);
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+  text-decoration: none; transition: background 0.2s, color 0.2s;
+}
+.gate-alt-btn:hover { background: var(--ink); color: var(--white); }
+.gate-done { font-size: 1rem; line-height: 1.6; color: var(--ink); }
 
 /* Numbered section cards */
 .apply-card {
@@ -353,6 +376,94 @@ body {
 <section class="apply-section">
   <div class="container">
     <div class="apply-inner">
+      <% if (view === 'login') { %>
+      <div class="gate-view">
+        <h2>Sign <em>In.</em></h2>
+        <% if (error) { %><div class="form-error gate-error"><%= error %></div><% } %>
+        <form class="apply-form" method="POST" action="/apply-now/login">
+          <section class="apply-card">
+            <div class="form-group">
+              <label for="apply-username">Username <span class="required">*</span></label>
+              <input type="text" name="username" id="apply-username" value="<%= prefill.username || '' %>" required maxlength="100" autocomplete="username" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="form-group">
+              <label for="apply-password">Password <span class="required">*</span></label>
+              <input type="password" name="password" id="apply-password" required maxlength="200" autocomplete="current-password">
+            </div>
+            <button type="submit" class="apply-submit">Sign In <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.3"/></svg></button>
+          </section>
+        </form>
+        <div class="gate-alt">
+          <span>Don't have a login?</span>
+          <a class="gate-alt-btn" href="/apply-now/request-access">Request Access</a>
+        </div>
+      </div>
+      <% } else if (view === 'request') { %>
+      <div class="gate-view">
+        <h2>Request <em>Access.</em></h2>
+        <% if (error) { %><div class="form-error gate-error"><%= error %></div><% } %>
+        <form class="apply-form" method="POST" action="/apply-now/request-access">
+          <!-- Spam guards: honeypot (hidden from humans) + signed render timestamp -->
+          <div style="position:absolute !important;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;" aria-hidden="true">
+            <label>Company Website</label>
+            <input type="text" name="company_website" tabindex="-1" autocomplete="off">
+          </div>
+          <input type="hidden" name="form_ts" value="<%= formToken %>">
+          <section class="apply-card">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="ra-name">Full Name <span class="required">*</span></label>
+                <input type="text" name="full_name" id="ra-name" value="<%= prefill.full_name || '' %>" required minlength="2" maxlength="100" autocomplete="name" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+              </div>
+              <div class="form-group">
+                <label for="ra-email">Email <span class="required">*</span></label>
+                <input type="email" name="email" id="ra-email" value="<%= prefill.email || '' %>" required maxlength="200" autocomplete="email">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="ra-city">City of Interest <span class="required">*</span></label>
+                <select name="city" id="ra-city" required>
+                  <option value="" disabled<%= prefill.city ? '' : ' selected' %>>Choose a city</option>
+                  <% accessCities.forEach(function (c) { %><option value="<%= c %>"<%= prefill.city === c ? ' selected' : '' %>><%= c %></option><% }); %>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="ra-budget">Monthly Budget ($) <span class="required">*</span></label>
+                <input type="text" name="budget" id="ra-budget" value="<%= prefill.budget || '' %>" required inputmode="numeric" maxlength="12" placeholder="e.g. 1,800" pattern="\$?[0-9][0-9,]*" title="Your monthly budget in dollars">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="ra-start">Start Date <span class="required">*</span></label>
+                <input type="date" name="start_date" id="ra-start" value="<%= prefill.start_date || '' %>" required>
+              </div>
+              <div class="form-group">
+                <label for="ra-end">End Date <span class="required">*</span></label>
+                <input type="date" name="end_date" id="ra-end" value="<%= prefill.end_date || '' %>" required>
+              </div>
+            </div>
+            <% if (locals.turnstileSiteKey) { %>
+            <div class="cf-turnstile" data-sitekey="<%= turnstileSiteKey %>"></div>
+            <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+            <% } %>
+            <button type="submit" class="apply-submit">Request Access <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.3"/></svg></button>
+          </section>
+        </form>
+        <div class="gate-alt">
+          <span>Already have a login?</span>
+          <a class="gate-alt-btn" href="/apply-now">Sign In</a>
+        </div>
+      </div>
+      <% } else if (view === 'requested') { %>
+      <div class="gate-view">
+        <h2>Request <em>Received.</em></h2>
+        <section class="apply-card">
+          <p class="gate-done">Thanks<%= prefill.full_name ? ', ' + prefill.full_name : '' %>. We got your request and will get back to you by email.</p>
+          <a class="gate-alt-btn" href="/">Back to Home</a>
+        </section>
+      </div>
+      <% } else { %>
       <h2>Your <em>Application.</em></h2>
 
       <% if (!paymentsEnabled) { %>
@@ -513,10 +624,12 @@ body {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
       </form>
+      <% } %>
     </div>
   </div>
 </section>
 
+<% if (view === 'form') { %>
 <!-- STRIPE CHECKOUT MODAL -->
 <div class="checkout-overlay" id="checkout-overlay">
   <div class="checkout-modal">
@@ -527,6 +640,7 @@ body {
     <div id="checkout"></div>
   </div>
 </div>
+<% } %>
 
 <!-- FOOTER -->
 <footer class="footer">
@@ -620,6 +734,7 @@ if (navMobile) {
 (function () {
   var publishableKey = '<%= stripePublishableKey %>';
   var form = document.getElementById('apply-form');
+  if (!form) return; // sign-in and Request Access views have no application form
   var submitBtn = document.getElementById('apply-submit');
   var overlay = document.getElementById('checkout-overlay');
   var closeBtn = document.getElementById('checkout-close');

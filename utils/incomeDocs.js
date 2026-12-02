@@ -25,8 +25,9 @@ const INCOME_DOC_TYPES = [
 // Flat list of the four slots, in form order, each with its kind.
 const INCOME_SLOTS = INCOME_DOC_TYPES.flatMap((t) => t.slots.map((s) => ({ ...s, kind: t.kind })));
 
-// Applicants must fill all four slots before they can pay.
-const INCOME_DOCS_REQUIRED = true;
+// Optional (Vinny, 2 Dec): students often have no paystubs, so applicants can
+// pay without any of the four. Every other section of the form is required.
+const INCOME_DOCS_REQUIRED = false;
 
 // Files uploaded before the split have no kind.
 const LEGACY_LABEL = 'Bank Statements / Pay Stubs';
