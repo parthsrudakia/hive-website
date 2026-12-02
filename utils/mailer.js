@@ -6,6 +6,15 @@
 const MAIL_FROM = process.env.MAIL_FROM || 'Hive <parth.rudakia@hiveny.com>';
 // Master recipient for submitted inquiry/application details.
 const NOTIFY_EMAIL = process.env.NOTIFY_EMAIL || 'parth.rudakia@hiveny.com';
+// Recipients of the "New PAID Hive Application" and "Identity VERIFIED" emails:
+// the master inbox plus anyone in PAID_APP_CC_EMAILS (comma-separated; set it
+// to an empty string to send to the master inbox only).
+const PAID_APP_CC_EMAILS = process.env.PAID_APP_CC_EMAILS !== undefined
+  ? process.env.PAID_APP_CC_EMAILS
+  : 'vdutta1485@hotmail.com';
+const PAID_APP_NOTIFY_EMAILS = [...new Set(
+  [NOTIFY_EMAIL, ...PAID_APP_CC_EMAILS.split(',')].map(e => e.trim()).filter(Boolean)
+)];
 // Subdomain whose MX record points at Resend Receiving. Admin replies set
 // Reply-To to an address here, so applicant replies flow back into the panel.
 const REPLY_DOMAIN = process.env.REPLY_DOMAIN || 'reply.hiveny.com';
@@ -14,7 +23,10 @@ const REPLY_DOMAIN = process.env.REPLY_DOMAIN || 'reply.hiveny.com';
 // log it; callers wrap this so a failed send never blocks saving the inquiry.
 // Resolves to the Resend email id (or null when mail is disabled).
 async function sendMail({ to, subject, html, text, replyTo, headers }) {
-  if (!to) return null;
+  // `to` is one address or an array of addresses.
+  const recipients = (Array.isArray(to) ? to : [to]).filter(Boolean);
+  if (recipients.length === 0) return null;
+  to = recipients.join(', ');
   if (!process.env.RESEND_API_KEY) {
     console.warn(`[mail] RESEND_API_KEY missing — "${subject}" to ${to} not sent.`);
     return null;
@@ -27,7 +39,7 @@ async function sendMail({ to, subject, html, text, replyTo, headers }) {
     },
     body: JSON.stringify({
       from: MAIL_FROM,
-      to: [to],
+      to: recipients,
       subject,
       html,
       text: text || undefined,
@@ -74,4 +86,4 @@ function parseReplyAddress(addr) {
   return { id: parseInt(m[1], 10), token: m[2].toLowerCase() };
 }
 
-module.exports = { sendMail, confirmationHtml, replyAddress, parseReplyAddress, MAIL_FROM, NOTIFY_EMAIL, REPLY_DOMAIN };
+module.exports = { sendMail, confirmationHtml, replyAddress, parseReplyAddress, MAIL_FROM, NOTIFY_EMAIL, PAID_APP_NOTIFY_EMAILS, REPLY_DOMAIN };
