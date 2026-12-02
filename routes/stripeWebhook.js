@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../db/pool');
-const { sendMail, NOTIFY_EMAIL } = require('../utils/mailer');
+const { sendMail, NOTIFY_EMAIL, PAID_APP_NOTIFY_EMAILS } = require('../utils/mailer');
 const { finalizePaidApplication, sendAgreementsAfterPayment } = require('../utils/tenantApplication');
 
 // Stripe webhook receiver for the paid tenant application:
@@ -77,7 +77,7 @@ router.post('/stripe', express.raw({ type: 'application/json' }), async (req, re
           // Best-effort heads-up to the master inbox; the row is already updated.
           try {
             await sendMail({
-              to: NOTIFY_EMAIL,
+              to: PAID_APP_NOTIFY_EMAILS,
               subject: `Identity VERIFIED — Hive Application #${app.id}: ${app.full_name}`,
               html: `
                 <h2>Identity Verification Passed</h2>

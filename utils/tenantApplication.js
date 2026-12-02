@@ -3,7 +3,7 @@
 // (routes/stripeWebhook.js). Whichever fires first wins; the guarded UPDATE
 // makes the other a no-op, so confirmation emails are only ever sent once.
 const pool = require('../db/pool');
-const { sendMail, confirmationHtml, NOTIFY_EMAIL } = require('./mailer');
+const { sendMail, confirmationHtml, PAID_APP_NOTIFY_EMAILS } = require('./mailer');
 const { completeApplication } = require('./portalApplications');
 const { SITE_URL } = require('./seo');
 
@@ -53,7 +53,7 @@ async function finalizePaidApplication(session) {
       .map((doc, i) => `<a href="${SITE_URL}/admin/paid-applications/${app.id}/doc/${i}" style="color:#d4920b;">${escapeHtml(doc.name || `Document ${i + 1}`)}</a>`)
       .join('<br>');
     await sendMail({
-      to: NOTIFY_EMAIL,
+      to: PAID_APP_NOTIFY_EMAILS,
       replyTo: app.email,
       subject: `New PAID Hive Application: ${app.full_name}`,
       html: `

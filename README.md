@@ -69,6 +69,7 @@ See `.env.example` for the full list. Key variables:
 | `SESSION_SECRET` | Yes | Random string for session encryption |
 | `RESEND_API_KEY` | Yes | Resend API key for all outbound mail |
 | `MAIL_FROM` / `NOTIFY_EMAIL` | No | Sender identity and the inbox that receives landlord-inquiry, contact, and paid-application notifications (default `parth.rudakia@hiveny.com`) |
+| `PAID_APP_CC_EMAILS` | No | Extra comma-separated recipients for the paid-application and identity-verified emails, on top of `NOTIFY_EMAIL` (default `vdutta1485@hotmail.com`; empty string = none) |
 | `REPLY_DOMAIN` / `RESEND_WEBHOOK_SECRET` | No | Inbound applicant replies into the admin panel (see below) |
 | `ANTHROPIC_API_KEY` | No | Enables the "Rewrite with AI" button in the admin reply popup (Claude, via the Anthropic SDK) |
 | `GOOGLE_API_KEY` | No | Google Drive API key for bulk image imports |
