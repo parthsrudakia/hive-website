@@ -137,6 +137,13 @@
                   <div><%= app.invite_room_label || 'Invite' %></div>
                   <% if (app.invite_neighborhood || rent) { %><div class="sub"><%= [app.invite_neighborhood, rent ? '$' + rent.toLocaleString('en-US') + '/mo' : null].filter(Boolean).join(' · ') %></div><% } %>
                   <div class="sub"><%= fmtDay(app.lease_start) %> to <%= fmtDay(app.lease_end) %></div>
+                <% } else if (a.apartment && a.apartment.address) {
+                     var ap = a.apartment;
+                     var fmtYmd = function (v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); return m ? m[2] + '/' + m[3] + '/' + m[1].slice(2) : '?'; };
+                %>
+                  <div><%= ap.address %><%= ap.unit ? ', Apt ' + ap.unit : '' %></div>
+                  <div class="sub"><%= [ap.room ? 'Room ' + ap.room : null, [ap.city, ap.zip].filter(Boolean).join(' ')].filter(Boolean).join(' · ') %></div>
+                  <div class="sub"><%= fmtYmd(ap.start_date) %> to <%= fmtYmd(ap.end_date) %></div>
                 <% } else { %><span class="sub">No invite</span><% } %>
               </td>
               <td>
@@ -174,16 +181,29 @@
                   <button type="button" class="id-btn" onclick="viewId(<%= app.id %>, 'back', <%= backPdf %>, '<%= name.replace(/'/g, "") %> — ID Back')">Back</button>
                 <% } %>
                 <% if (!a.id_front_path && !a.id_back_path) { %><span class="sub">—</span><% } %>
-                <% var incomeDocs = Array.isArray(a.income_docs) ? a.income_docs : []; %>
-                <% if (incomeDocs.length) { %>
-                  <div class="sub" style="margin-top:8px;">Bank statements / pay stubs</div>
-                  <% incomeDocs.forEach(function(doc, i) {
-                       var docName = String(doc.name || ('Document ' + (i + 1)));
-                       var docPdf = String(doc.path || '').toLowerCase().endsWith('.pdf');
+                <% var incomeDocs = Array.isArray(a.income_docs) ? a.income_docs : [];
+                   // Grouped by type; files from before the split have no kind.
+                   var docGroups = [
+                     { kind: 'bank_statement', title: 'Bank statements', btn: 'Statement' },
+                     { kind: 'paystub', title: 'Paystubs', btn: 'Paystub' },
+                     { kind: null, title: 'Bank statements / pay stubs', btn: 'Doc' }
+                   ]; %>
+                <% docGroups.forEach(function(g) {
+                     var items = [];
+                     incomeDocs.forEach(function(doc, i) {
+                       if (!doc || !doc.path) return;
+                       var k = (doc.kind === 'bank_statement' || doc.kind === 'paystub') ? doc.kind : null;
+                       if (k === g.kind) items.push({ doc: doc, i: i });
+                     });
+                     if (!items.length) return; %>
+                  <div class="sub" style="margin-top:8px;"><%= g.title %></div>
+                  <% items.forEach(function(it, n) {
+                       var docName = String(it.doc.name || ('Document ' + (it.i + 1)));
+                       var docPdf = String(it.doc.path || '').toLowerCase().endsWith('.pdf');
                   %>
-                    <button type="button" class="id-btn" title="<%= docName %>" data-label="<%= name %> — <%= docName %>" onclick="viewFile('/admin/paid-applications/<%= app.id %>/doc/<%= i %>', <%= docPdf %>, this.dataset.label)">Doc <%= i + 1 %></button>
+                    <button type="button" class="id-btn" title="<%= docName %>" data-label="<%= name %> — <%= docName %>" onclick="viewFile('/admin/paid-applications/<%= app.id %>/doc/<%= it.i %>', <%= docPdf %>, this.dataset.label)"><%= g.btn %> <%= n + 1 %></button>
                   <% }); %>
-                <% } %>
+                <% }); %>
               </td>
               <td>
                 <% var idst = app.identity_status || 'not_started'; %>

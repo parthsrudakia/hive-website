@@ -31,6 +31,9 @@ const {
   marketMatchesListing
 } = require('../utils/markets');
 const { PUBLIC_LISTING_SQL } = require('../utils/listingVisibility');
+const { INCOME_DOC_TYPES, INCOME_SLOTS, INCOME_DOCS_REQUIRED } = require('../utils/incomeDocs');
+const { readApartment } = require('../utils/apartmentDetails');
+const { checkApplyLogin, hasApplyAccess } = require('../utils/applyAccess');
 
 // Cached, CDN-friendly proxy for listing photos — see utils/imageProxy.js.
 router.get('/img/:name', proxyImage);
@@ -204,6 +207,30 @@ const applyNowLimiter = rateLimit({
 });
 
 // Landlord / partner inquiry form (POST /partners/apply).
+// Apply Now sign-in: slows down password guessing.
+const applyLoginLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new PgRateLimitStore({ prefix: 'apply-login', windowMs: FIFTEEN_MIN }),
+  handler: (req, res) => res.status(429).render('public/apply-now', applyNowLocals(res, 'login', {
+    error: 'Too many sign-in attempts. Please wait a few minutes and try again.'
+  }))
+});
+
+// Apply Now "Request Access" form.
+const accessRequestLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new PgRateLimitStore({ prefix: 'access-request', windowMs: FIFTEEN_MIN }),
+  handler: (req, res) => res.status(429).render('public/apply-now', applyNowLocals(res, 'request', {
+    error: 'Too many requests from your network. Please wait a few minutes and try again.'
+  }))
+});
+
 const landlordLimiter = rateLimit({
   windowMs: FIFTEEN_MIN,
   max: 5,
@@ -253,7 +280,8 @@ const idUpload = multer({
 });
 
 // Outbound mail helpers shared with the Stripe webhook handler.
-const { sendMail, confirmationHtml, NOTIFY_EMAIL } = require('../utils/mailer');
+const { sendMail, confirmationHtml, NOTIFY_EMAIL, PAID_APP_NOTIFY_EMAILS } = require('../utils/mailer');
+const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const { finalizePaidApplication, sendAgreementsAfterPayment } = require('../utils/tenantApplication');
 
 // --- Form field validation ---------------------------------------------
@@ -790,27 +818,145 @@ router.post('/apply', applyLimiter, async (req, res) => {
 // which verifies payment, finalizes the application, and emails confirmations.
 // =====================================================================
 
-router.get('/apply-now', (req, res) => {
-  res.render('public/apply-now', {
+// Apply Now is behind a shared sign-in (utils/applyAccess.js). The same page
+// renders one of four views: 'login', 'request' (Request Access form),
+// 'requested' (thank-you) or 'form' (the application itself).
+const ACCESS_REQUEST_CITIES = [...MARKET_LIST.map((m) => m.name), 'Other'];
+
+function applyNowLocals(res, view, extra = {}) {
+  return Object.assign({
+    view,
+    error: null,
+    prefill: {},
+    accessCities: ACCESS_REQUEST_CITIES,
     feeCents: APPLICATION_FEE_CENTS,
-    maxIncomeDocs: MAX_INCOME_DOCS,
+    incomeDocTypes: INCOME_DOC_TYPES,
+    incomeSlots: INCOME_SLOTS,
+    incomeDocsRequired: INCOME_DOCS_REQUIRED,
     paymentsEnabled: !!stripe && !!res.app.locals.stripePublishableKey
-  });
+  }, extra);
+}
+
+router.get('/apply-now', (req, res) => {
+  res.render('public/apply-now', applyNowLocals(res, hasApplyAccess(req) ? 'form' : 'login'));
 });
 
+router.post('/apply-now/login', applyLoginLimiter, (req, res) => {
+  const { ok, configured } = checkApplyLogin(req.body.username, req.body.password);
+  if (!configured) console.error('[apply-now] APPLY_NOW_USERNAME / APPLY_NOW_PASSWORD are not set; nobody can sign in.');
+  if (!ok) {
+    return res.status(401).render('public/apply-now', applyNowLocals(res, 'login', {
+      error: "That username or password isn't right. If you haven't been given one, request access below.",
+      prefill: { username: String(req.body.username || '').slice(0, 100) }
+    }));
+  }
+  req.session.applyNowAccess = true;
+  req.session.save(() => res.redirect(303, '/apply-now'));
+});
+
+router.get('/apply-now/request-access', (req, res) => {
+  res.render('public/apply-now', applyNowLocals(res, 'request'));
+});
+
+const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new Date(`${v}T00:00:00Z`).getTime())
+  && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+
+router.post('/apply-now/request-access', accessRequestLimiter, async (req, res) => {
+  const b = req.body || {};
+  const prefill = {
+    full_name: String(b.full_name || '').trim().slice(0, 100),
+    email: String(b.email || '').trim().slice(0, 200),
+    city: String(b.city || ''),
+    start_date: String(b.start_date || ''),
+    end_date: String(b.end_date || ''),
+    budget: String(b.budget || '').trim().slice(0, 20)
+  };
+  const rerender = (status, error) => res.status(status).render('public/apply-now', applyNowLocals(res, 'request', { error, prefill }));
+
+  const guard = await checkFormGuards(req);
+  if (guard.verdict === 'spam') {
+    // Fake success: don't save or email, and don't tell the bot which check tripped.
+    console.warn(`[formGuard] Dropped /apply-now/request-access submission (${guard.reason}) from ${req.ip}`);
+    return res.render('public/apply-now', applyNowLocals(res, 'requested', { prefill }));
+  }
+  if (guard.verdict === 'retry') return rerender(400, guard.message);
+
+  const budget = parseInt(prefill.budget.replace(/[^0-9]/g, ''), 10);
+  const error = firstError([
+    [isName(prefill.full_name), 'Please enter your full name (letters only, at least 2 characters).'],
+    [isEmail(prefill.email), 'Please enter a valid email address.'],
+    [ACCESS_REQUEST_CITIES.includes(prefill.city), 'Please choose a city.'],
+    [isYmd(prefill.start_date) && isYmd(prefill.end_date), 'Please enter valid start and end dates.'],
+    [!isYmd(prefill.start_date) || !isYmd(prefill.end_date) || prefill.end_date > prefill.start_date, 'The end date must be after the start date.'],
+    [Number.isFinite(budget) && budget >= 100 && budget <= 100000, 'Please enter your monthly budget in dollars.']
+  ]);
+  if (error) return rerender(400, error);
+
+  const budgetText = `$${budget.toLocaleString('en-US')} per month`;
+  try {
+    // Lands in the admin Applications tab as an "Access request".
+    await pool.query(
+      `INSERT INTO applications (full_name, email, property, move_in, move_out, about, source)
+       VALUES ($1, $2, $3, $4, $5, $6, 'access_request')`,
+      [prefill.full_name, prefill.email, prefill.city, prefill.start_date, prefill.end_date, `Budget: ${budgetText}`]
+    );
+  } catch (err) {
+    console.error('Access request save failed:', err);
+    return rerender(500, 'Something went wrong saving your request. Please try again.');
+  }
+
+  // Tell the team, and confirm to the requester (best-effort).
+  try {
+    await sendMail({
+      to: PAID_APP_NOTIFY_EMAILS,
+      replyTo: prefill.email,
+      subject: `Apply Now access request: ${prefill.full_name}`,
+      html: `<p><strong>${escapeHtml(prefill.full_name)}</strong> asked for access to the application.</p>
+        <p>Email: ${escapeHtml(prefill.email)}<br>City: ${escapeHtml(prefill.city)}<br>
+        Dates: ${escapeHtml(prefill.start_date)} to ${escapeHtml(prefill.end_date)}<br>Budget: ${escapeHtml(budgetText)}</p>
+        <p>It's in the admin Applications tab, where you can reply with the sign-in details if they're approved.</p>`
+    });
+  } catch (mailErr) {
+    console.error('[mail] Access request notification failed:', mailErr.message);
+  }
+  try {
+    await sendMail({
+      to: prefill.email,
+      subject: 'We got your Hive access request',
+      html: confirmationHtml(`Thanks, ${prefill.full_name}!`, [
+        "We got your request to apply with Hive. Our team will review it and get back to you by email."
+      ])
+    });
+  } catch (mailErr) {
+    console.error('[mail] Access request confirmation failed:', mailErr.message);
+  }
+
+  res.render('public/apply-now', applyNowLocals(res, 'requested', { prefill }));
+});
+
+// The payment step needs the sign-in too, so the gate can't be skipped by
+// posting to it directly.
+function requireApplyAccess(req, res, next) {
+  if (hasApplyAccess(req)) return next();
+  return res.status(401).json({ error: 'Your sign-in has expired. Please refresh the page and sign in again.' });
+}
+
 // Parse the two ID files (multipart), converting multer errors into JSON.
-// Optional proof-of-income files (bank statements / pay stubs) ride along too.
-const MAX_INCOME_DOCS = 6;
+// Proof of income (bank statements and paystubs) rides along too.
 const idFields = idUpload.fields([
   { name: 'id_front', maxCount: 1 },
   { name: 'id_back', maxCount: 1 },
-  { name: 'income_docs', maxCount: MAX_INCOME_DOCS }
+  ...INCOME_SLOTS.map((s) => ({ name: s.field, maxCount: 1 }))
 ]);
+function tooManyFilesMessage(field) {
+  const slot = INCOME_SLOTS.find((x) => x.field === field);
+  return slot ? `Please upload one file for ${slot.label}.` : 'Unexpected file upload.';
+}
 function handleIdUpload(req, res, next) {
   idFields(req, res, (err) => {
     if (err) {
       const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be 4 MB or smaller.'
-        : err.code === 'LIMIT_UNEXPECTED_FILE' ? `Please upload at most ${MAX_INCOME_DOCS} bank statement / pay stub files.`
+        : err.code === 'LIMIT_UNEXPECTED_FILE' ? tooManyFilesMessage(err.field)
         : (err.message || 'File upload failed.');
       return res.status(400).json({ error: msg });
     }
@@ -819,7 +965,7 @@ function handleIdUpload(req, res, next) {
 }
 
 // Create a pending application + an embedded Checkout session.
-router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, res) => {
+router.post('/apply-now/session', applyNowLimiter, requireApplyAccess, handleIdUpload, async (req, res) => {
   try {
     if (!stripe) {
       return res.status(503).json({ error: 'Payments are not configured yet. Please try again later.' });
@@ -839,15 +985,12 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
     const ec_relationship = f('emergency_contact_relationship');
     const idFront = req.files && req.files.id_front && req.files.id_front[0];
     const idBack = req.files && req.files.id_back && req.files.id_back[0];
-    const incomeDocs = (req.files && req.files.income_docs) || [];
+    const incomeUploads = INCOME_SLOTS.map((slot) => ({ slot, file: req.files && req.files[slot.field] && req.files[slot.field][0] }));
 
     // All fields are mandatory.
     if (!first_name || !last_name || !email || !phone || !birthdate || !ssn_last4 || !social_profile ||
         !ec_name || !ec_phone || !ec_email || !ec_relationship) {
       return res.status(400).json({ error: 'Please fill in all required fields.' });
-    }
-    if (!idFront || !idBack) {
-      return res.status(400).json({ error: 'Please upload both the front and back of your photo ID.' });
     }
     const fieldError = firstError([
       [isName(first_name), 'Please enter a valid first name (letters only, at least 2 characters).'],
@@ -863,6 +1006,16 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
       [isText(ec_relationship, 2, 50), 'Please enter the emergency contact relationship (2–50 characters).']
     ]);
     if (fieldError) return res.status(400).json({ error: fieldError });
+    // Same order as the form: apartment, photo ID, then proof of income.
+    const { apartment, error: apartmentError } = readApartment(body);
+    if (apartmentError) return res.status(400).json({ error: apartmentError });
+    if (!idFront || !idBack) {
+      return res.status(400).json({ error: 'Please upload both the front and back of your photo ID.' });
+    }
+    const missingIncome = INCOME_DOCS_REQUIRED && incomeUploads.find((u) => !u.file);
+    if (missingIncome) {
+      return res.status(400).json({ error: `Please upload ${missingIncome.slot.label}.` });
+    }
 
     // Store the sensitive ID images in the private bucket (paths, not public URLs).
     let id_front_path, id_back_path;
@@ -874,19 +1027,23 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
       return res.status(500).json({ error: 'Could not upload your photo ID. Please try again.' });
     }
 
-    // Optional bank statements / pay stubs, kept in the same private bucket.
-    // Stored as [{ path, name }] so the admin sees the original file names.
+    // Bank statements and paystubs, kept in the same private bucket.
+    // Stored as [{ path, name, kind, slot }] so the admin sees the original
+    // file names, grouped by type.
     const income_docs = [];
     try {
-      for (const doc of incomeDocs) {
+      for (const { slot, file } of incomeUploads) {
+        if (!file) continue;
         income_docs.push({
-          path: await storePrivateFile(doc, 'pending'),
-          name: String(doc.originalname || 'document').slice(0, 120)
+          path: await storePrivateFile(file, 'pending'),
+          name: String(file.originalname || 'document').slice(0, 120),
+          kind: slot.kind,
+          slot: slot.label
         });
       }
     } catch (upErr) {
       console.error('Income document upload failed:', upErr.message);
-      return res.status(500).json({ error: 'Could not upload your bank statements / pay stubs. Please try again.' });
+      return res.status(500).json({ error: 'Could not upload your bank statements / paystubs. Please try again.' });
     }
 
     const full_name = `${first_name} ${last_name}`;
@@ -899,6 +1056,7 @@ router.post('/apply-now/session', applyNowLimiter, handleIdUpload, async (req, r
       emergency_contact_phone: ec_phone,
       emergency_contact_email: ec_email,
       emergency_contact_relationship: ec_relationship,
+      apartment,
       id_front_path, id_back_path,
       income_docs,
       // Unguessable reference used in the Stripe Identity return URL, so the

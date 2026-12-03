@@ -164,7 +164,7 @@
             <tr data-app-id="<%= app.id %>" class="<%= app.unread_count > 0 ? 'has-unread' : '' %><%= !app.opened_at ? ' is-unopened' : '' %>">
               <td class="app-name">
                 <div><%= app.full_name %></div>
-                <span class="new-badge"><% if (!app.opened_at) { %>New<% } %></span><% if (app.source === 'contact') { %><span class="source-badge">Contact form</span><% } %><span class="reply-badge"><% if (app.unread_count > 0) { %><%= app.unread_count %> new <%= app.unread_count === 1 ? 'reply' : 'replies' %><% } %></span>
+                <span class="new-badge"><% if (!app.opened_at) { %>New<% } %></span><% if (app.source === 'contact') { %><span class="source-badge">Contact form</span><% } else if (app.source === 'access_request') { %><span class="source-badge">Access request</span><% } %><span class="reply-badge"><% if (app.unread_count > 0) { %><%= app.unread_count %> new <%= app.unread_count === 1 ? 'reply' : 'replies' %><% } %></span>
               </td>
               <td>
                 <div><%= app.email %></div>
@@ -344,15 +344,17 @@
             currentName = a.full_name || '';
             titleEl.textContent = a.full_name;
             var isContact = a.source === 'contact';
-            aboutLabelEl.textContent = isContact ? 'Message' : 'About';
+            var isAccess = a.source === 'access_request';
+            aboutLabelEl.textContent = isContact ? 'Message' : isAccess ? 'Request' : 'About';
             var bits = [];
             bits.push('<a href="mailto:' + esc(a.email) + '">' + esc(a.email) + '</a>' + (a.phone ? ' · ' + esc(a.phone) : ''));
             if (isContact) {
               bits.push('<span class="app-modal-source">Contact form</span>' + (a.subject ? ' · ' + esc(a.subject) : ''));
             } else if (a.property || a.move_in || a.move_out) {
+              if (isAccess) bits.push('<span class="app-modal-source">Access request</span>');
               bits.push(esc(a.property || '') + ((a.move_in || a.move_out) ? (a.property ? ' · ' : '') + esc(fmtStay(a.move_in)) + ' \u2192 ' + esc(fmtStay(a.move_out)) : ''));
             }
-            bits.push((isContact ? 'Sent ' : a.room_request ? 'Requested this room ' : 'Joined the waitlist ') + esc(fmtDate(a.created_at)));
+            bits.push((isContact || isAccess ? 'Sent ' : a.room_request ? 'Requested this room ' : 'Joined the waitlist ') + esc(fmtDate(a.created_at)));
             metaEl.innerHTML = bits.join('<br>');
             aboutEl.textContent = a.about || '';
             renderThread(data.messages);

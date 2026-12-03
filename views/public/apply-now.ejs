@@ -7,7 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
-<script src="https://js.stripe.com/v3/"></script>
+<% if (view === 'form') { %><script src="https://js.stripe.com/v3/"></script><% } %>
 <style>
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -119,7 +119,7 @@ body {
 
 /* ===== APPLICATION FORM ===== */
 .apply-section { padding: clamp(60px, 8vw, 100px) 0; }
-.apply-inner { max-width: 640px; margin: 0 auto; }
+.apply-inner { max-width: 720px; margin: 0 auto; }
 .apply-inner h2 {
   font-family: var(--serif); font-size: clamp(1.6rem, 3vw, 2.2rem);
   font-weight: 300; line-height: 1.2; color: var(--ink); margin-bottom: 8px;
@@ -142,7 +142,7 @@ body {
 }
 .fee-note .fee-text { font-size: 0.85rem; font-weight: 300; color: var(--muted); line-height: 1.5; }
 
-.apply-form { display: flex; flex-direction: column; gap: 28px; }
+.apply-form { display: flex; flex-direction: column; gap: 24px; }
 .form-group { display: flex; flex-direction: column; gap: 8px; }
 .form-group label {
   font-size: 0.72rem; font-weight: 600; letter-spacing: 0.1em;
@@ -174,6 +174,90 @@ body {
 }
 .form-group input[type="file"]::file-selector-button:hover { background: var(--accent-dark); }
 .field-hint { font-size: 0.78rem; font-weight: 300; color: var(--muted); line-height: 1.5; margin-top: -12px; }
+.form-group .field-hint { margin-top: 0; }
+
+/* Sign-in and Request Access views */
+.gate-view .apply-form { margin-top: 28px; }
+.form-error.gate-error { display: block; margin-top: 20px; }
+.apply-card .apply-submit { align-self: flex-start; }
+.form-group select {
+  font-family: var(--sans); font-size: 0.92rem; color: var(--ink);
+  padding: 14px 16px; border: 1px solid var(--warm); background: var(--white);
+  border-radius: 0; outline: none; transition: border-color 0.3s;
+}
+.form-group select:focus { border-color: var(--accent-text); }
+.gate-alt {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px;
+  margin-top: 28px; font-size: 0.9rem; color: var(--muted);
+}
+.gate-alt-btn {
+  display: inline-flex; align-items: center; align-self: flex-start;
+  padding: 12px 26px; border: 1px solid var(--ink); color: var(--ink);
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+  text-decoration: none; transition: background 0.2s, color 0.2s;
+}
+.gate-alt-btn:hover { background: var(--ink); color: var(--white); }
+.gate-done { font-size: 1rem; line-height: 1.6; color: var(--ink); }
+
+/* Numbered section cards */
+.apply-card {
+  display: flex; flex-direction: column; gap: 22px;
+  padding: clamp(20px, 4vw, 32px); background: var(--white);
+  border: 1px solid var(--warm); border-radius: 14px;
+  box-shadow: 0 2px 12px rgba(26,26,24,0.05);
+}
+.card-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.step-num {
+  width: 38px; height: 38px; flex-shrink: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent); color: var(--white);
+  font-family: var(--sans); font-size: 1.05rem; font-weight: 600; line-height: 1;
+}
+.card-head h3 {
+  font-family: var(--serif); font-size: clamp(1.5rem, 3vw, 1.9rem);
+  font-weight: 500; line-height: 1.1; color: var(--ink);
+}
+.card-badge { display: inline-flex; align-items: center; gap: 7px; font-size: 0.8rem; color: var(--muted); }
+.card-badge svg { color: var(--accent); }
+
+/* Dashed upload boxes: the whole box opens the file picker */
+.upload-box {
+  position: relative; min-width: 0; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 16px 14px 18px; text-align: center;
+  border: 1.5px dashed var(--stone); border-radius: 10px; background: var(--cream);
+  transition: border-color 0.2s, background 0.2s;
+}
+.upload-box:hover, .upload-box:focus-within { border-color: var(--accent); }
+.upload-box.has-file { border-style: solid; border-color: var(--accent); background: #fbf6ea; }
+.upload-label {
+  align-self: flex-start; font-size: 0.72rem; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+}
+.upload-btn {
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--ink); background: var(--accent); border-radius: 8px; padding: 10px 22px;
+  transition: background 0.2s;
+}
+.upload-box:hover .upload-btn { background: var(--accent-dark); }
+.upload-name {
+  max-width: 100%; font-size: 0.75rem; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.upload-box.has-file .upload-name { color: var(--ink); font-weight: 500; }
+/* Kept in the form (and its "required" check) but drawn by the box. */
+.upload-input {
+  position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px;
+  opacity: 0; pointer-events: none;
+}
+.income-group { display: flex; flex-direction: column; gap: 10px; }
+.income-group + .income-group { padding-top: 6px; }
+.income-group-title {
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--ink);
+}
+.income-group .field-hint { margin-top: -6px; }
+.income-group .form-row { margin-top: 4px; }
 .form-section-label {
   font-family: var(--serif); font-size: 1.25rem; font-weight: 400; color: var(--ink);
   padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--warm);
@@ -292,8 +376,95 @@ body {
 <section class="apply-section">
   <div class="container">
     <div class="apply-inner">
+      <% if (view === 'login') { %>
+      <div class="gate-view">
+        <h2>Sign <em>In.</em></h2>
+        <% if (error) { %><div class="form-error gate-error"><%= error %></div><% } %>
+        <form class="apply-form" method="POST" action="/apply-now/login">
+          <section class="apply-card">
+            <div class="form-group">
+              <label for="apply-username">Username <span class="required">*</span></label>
+              <input type="text" name="username" id="apply-username" value="<%= prefill.username || '' %>" required maxlength="100" autocomplete="username" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="form-group">
+              <label for="apply-password">Password <span class="required">*</span></label>
+              <input type="password" name="password" id="apply-password" required maxlength="200" autocomplete="current-password">
+            </div>
+            <button type="submit" class="apply-submit">Sign In <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.3"/></svg></button>
+          </section>
+        </form>
+        <div class="gate-alt">
+          <span>Don't have a login?</span>
+          <a class="gate-alt-btn" href="/apply-now/request-access">Request Access</a>
+        </div>
+      </div>
+      <% } else if (view === 'request') { %>
+      <div class="gate-view">
+        <h2>Request <em>Access.</em></h2>
+        <% if (error) { %><div class="form-error gate-error"><%= error %></div><% } %>
+        <form class="apply-form" method="POST" action="/apply-now/request-access">
+          <!-- Spam guards: honeypot (hidden from humans) + signed render timestamp -->
+          <div style="position:absolute !important;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;" aria-hidden="true">
+            <label>Company Website</label>
+            <input type="text" name="company_website" tabindex="-1" autocomplete="off">
+          </div>
+          <input type="hidden" name="form_ts" value="<%= formToken %>">
+          <section class="apply-card">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="ra-name">Full Name <span class="required">*</span></label>
+                <input type="text" name="full_name" id="ra-name" value="<%= prefill.full_name || '' %>" required minlength="2" maxlength="100" autocomplete="name" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+              </div>
+              <div class="form-group">
+                <label for="ra-email">Email <span class="required">*</span></label>
+                <input type="email" name="email" id="ra-email" value="<%= prefill.email || '' %>" required maxlength="200" autocomplete="email">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="ra-city">City of Interest <span class="required">*</span></label>
+                <select name="city" id="ra-city" required>
+                  <option value="" disabled<%= prefill.city ? '' : ' selected' %>>Choose a city</option>
+                  <% accessCities.forEach(function (c) { %><option value="<%= c %>"<%= prefill.city === c ? ' selected' : '' %>><%= c %></option><% }); %>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="ra-budget">Monthly Budget ($) <span class="required">*</span></label>
+                <input type="text" name="budget" id="ra-budget" value="<%= prefill.budget || '' %>" required inputmode="numeric" maxlength="12" placeholder="e.g. 1,800" pattern="\$?[0-9][0-9,]*" title="Your monthly budget in dollars">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="ra-start">Start Date <span class="required">*</span></label>
+                <input type="date" name="start_date" id="ra-start" value="<%= prefill.start_date || '' %>" required>
+              </div>
+              <div class="form-group">
+                <label for="ra-end">End Date <span class="required">*</span></label>
+                <input type="date" name="end_date" id="ra-end" value="<%= prefill.end_date || '' %>" required>
+              </div>
+            </div>
+            <% if (locals.turnstileSiteKey) { %>
+            <div class="cf-turnstile" data-sitekey="<%= turnstileSiteKey %>"></div>
+            <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+            <% } %>
+            <button type="submit" class="apply-submit">Request Access <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.3"/></svg></button>
+          </section>
+        </form>
+        <div class="gate-alt">
+          <span>Already have a login?</span>
+          <a class="gate-alt-btn" href="/apply-now">Sign In</a>
+        </div>
+      </div>
+      <% } else if (view === 'requested') { %>
+      <div class="gate-view">
+        <h2>Request <em>Received.</em></h2>
+        <section class="apply-card">
+          <p class="gate-done">Thanks<%= prefill.full_name ? ', ' + prefill.full_name : '' %>. We got your request and will get back to you by email.</p>
+          <a class="gate-alt-btn" href="/">Back to Home</a>
+        </section>
+      </div>
+      <% } else { %>
       <h2>Your <em>Application.</em></h2>
-      <p class="apply-intro">Tell us about yourself below. After submitting, you'll complete a secure <%= (feeCents/100).toFixed(2) %> USD application fee payment without leaving this page, followed by a quick identity verification powered by Stripe Identity.</p>
 
       <% if (!paymentsEnabled) { %>
       <div class="config-warning">
@@ -309,95 +480,156 @@ body {
       <div class="form-error" id="form-error"></div>
 
       <form class="apply-form" id="apply-form" enctype="multipart/form-data">
-        <div class="form-row">
-          <div class="form-group">
-            <label>First Name <span class="required">*</span></label>
-            <input type="text" name="first_name" placeholder="First name" required minlength="2" maxlength="100" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+        <section class="apply-card">
+          <div class="card-head"><span class="step-num">1</span><h3>Personal Info</h3></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>First Name <span class="required">*</span></label>
+              <input type="text" name="first_name" placeholder="First name" required minlength="2" maxlength="100" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+            </div>
+            <div class="form-group">
+              <label>Last Name <span class="required">*</span></label>
+              <input type="text" name="last_name" placeholder="Last name" required minlength="2" maxlength="100" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+            </div>
           </div>
-          <div class="form-group">
-            <label>Last Name <span class="required">*</span></label>
-            <input type="text" name="last_name" placeholder="Last name" required minlength="2" maxlength="100" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Email <span class="required">*</span></label>
+              <input type="email" name="email" placeholder="you@email.com" required maxlength="200">
+            </div>
+            <div class="form-group">
+              <label>Phone Number <span class="required">*</span></label>
+              <input type="tel" name="phone" placeholder="(555) 123-4567" required minlength="7" maxlength="20" pattern="[0-9()+\-. ]{7,20}" title="Digits, spaces and ()+-. only, at least 7 digits">
+            </div>
           </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Email <span class="required">*</span></label>
-            <input type="email" name="email" placeholder="you@email.com" required maxlength="200">
-          </div>
-          <div class="form-group">
-            <label>Phone Number <span class="required">*</span></label>
-            <input type="tel" name="phone" placeholder="(555) 123-4567" required minlength="7" maxlength="20" pattern="[0-9()+\-. ]{7,20}" title="Digits, spaces and ()+-. only, at least 7 digits">
-          </div>
-        </div>
+        </section>
 
-        <div class="form-row">
+        <section class="apply-card">
+          <div class="card-head"><span class="step-num">2</span><h3>Apartment Details</h3></div>
           <div class="form-group">
-            <label>Date of Birth <span class="required">*</span></label>
-            <input type="date" name="birthdate" id="birthdate" required>
+            <label>Address <span class="required">*</span></label>
+            <input type="text" name="apartment_address" placeholder="Street address" required minlength="3" maxlength="200">
           </div>
-          <div class="form-group">
-            <label>SSN — Last 4 Digits <span class="required">*</span></label>
-            <input type="text" name="ssn_last4" placeholder="1234" required inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" title="Exactly 4 digits">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Apt # <span class="required">*</span></label>
+              <input type="text" name="apartment_unit" placeholder="e.g. 12B" required maxlength="20">
+            </div>
+            <div class="form-group">
+              <label>Room # <span class="required">*</span></label>
+              <input type="text" name="apartment_room" placeholder="e.g. 3" required maxlength="20">
+            </div>
           </div>
-        </div>
-        <p class="field-hint">You must be 18 or older to apply. We only ask for the last 4 digits of your SSN — never the full number.</p>
+          <div class="form-row">
+            <div class="form-group">
+              <label>City <span class="required">*</span></label>
+              <input type="text" name="apartment_city" placeholder="e.g. Jersey City" required minlength="2" maxlength="60">
+            </div>
+            <div class="form-group">
+              <label>Zip Code <span class="required">*</span></label>
+              <input type="text" name="apartment_zip" placeholder="e.g. 07306" required inputmode="numeric" pattern="[0-9]{{5}}(-[0-9]{{4}})?" maxlength="10" title="5-digit Zip Code">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Start Date <span class="required">*</span></label>
+              <input type="date" name="apartment_start" id="apartment-start" required>
+            </div>
+            <div class="form-group">
+              <label>End Date <span class="required">*</span></label>
+              <input type="date" name="apartment_end" id="apartment-end" required>
+            </div>
+          </div>
+        </section>
 
-        <div class="form-group">
-          <label>LinkedIn or Instagram Profile <span class="required">*</span></label>
-          <input type="text" name="social_profile" placeholder="https://linkedin.com/in/yourname" required maxlength="300" pattern="(https?:\/\/)?(www\.)?(linkedin\.com\/(in|pub|company)\/|instagram\.com\/).+" title="A LinkedIn or Instagram profile link">
-        </div>
-        <p class="field-hint">LinkedIn preferred. An Instagram link is accepted only if your profile is open/public.</p>
+        <section class="apply-card">
+          <div class="card-head"><span class="step-num">3</span><h3>Identity Verification</h3><span class="card-badge"><svg width="13" height="15" viewBox="0 0 13 15" fill="none" aria-hidden="true"><rect x="1" y="6.5" width="11" height="7.5" rx="1.5" fill="currentColor"/><path d="M3.5 6.5V4.5a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.6"/></svg>Encrypted and never shared</span></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Date of Birth <span class="required">*</span></label>
+              <input type="date" name="birthdate" id="birthdate" required>
+            </div>
+            <div class="form-group">
+              <label>SSN — Last 4 Digits <span class="required">*</span></label>
+              <input type="text" name="ssn_last4" placeholder="1234" required inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" title="Exactly 4 digits">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>LinkedIn or Instagram Profile <span class="required">*</span></label>
+            <input type="text" name="social_profile" placeholder="https://linkedin.com/in/yourname" required maxlength="300" pattern="(https?:\/\/)?(www\.)?(linkedin\.com\/(in|pub|company)\/|instagram\.com\/).+" title="A LinkedIn or Instagram profile link">
+          </div>
+          <p class="field-hint">LinkedIn preferred. An Instagram link is accepted only if your profile is open/public.</p>
+          <div class="form-row">
+            <label class="upload-box" for="id_front">
+              <span class="upload-label">Photo ID — Front <span class="required">*</span></span>
+              <span class="upload-btn">Choose File</span>
+              <span class="upload-name">JPG, PNG or PDF</span>
+              <input type="file" class="upload-input" name="id_front" id="id_front" accept="image/*,application/pdf" required>
+            </label>
+            <label class="upload-box" for="id_back">
+              <span class="upload-label">Photo ID — Back <span class="required">*</span></span>
+              <span class="upload-btn">Choose File</span>
+              <span class="upload-name">JPG, PNG or PDF</span>
+              <input type="file" class="upload-input" name="id_back" id="id_back" accept="image/*,application/pdf" required>
+            </label>
+          </div>
+        </section>
 
-        <div class="form-row">
-          <div class="form-group">
-            <label>Photo ID — Front <span class="required">*</span></label>
-            <input type="file" name="id_front" accept="image/*,application/pdf" required>
+        <section class="apply-card">
+          <div class="card-head"><span class="step-num">4</span><h3>Proof of Income</h3></div>
+          <% incomeDocTypes.forEach(function (t) { %>
+          <div class="income-group">
+            <div class="income-group-title"><%= t.label %></div>
+            <p class="field-hint"><%= t.hint %></p>
+            <div class="form-row">
+              <% t.slots.forEach(function (s) { %>
+            <label class="upload-box" for="<%= s.field %>">
+              <span class="upload-label"><%= s.label %><% if (incomeDocsRequired) { %> <span class="required">*</span><% } %></span>
+              <span class="upload-btn">Choose File</span>
+              <span class="upload-name">JPG, PNG or PDF</span>
+              <input type="file" class="upload-input" name="<%= s.field %>" id="<%= s.field %>" accept="image/*,application/pdf"<% if (incomeDocsRequired) { %> required<% } %>>
+            </label>
+              <% }); %>
+            </div>
           </div>
-          <div class="form-group">
-            <label>Photo ID — Back <span class="required">*</span></label>
-            <input type="file" name="id_back" accept="image/*,application/pdf" required>
-          </div>
-        </div>
-        <p class="field-hint">Upload a clear photo of the front and back of a government-issued ID (JPEG, PNG or PDF). Photos are resized automatically; PDFs must be under 2&nbsp;MB each. Your ID is stored securely and never shared publicly.</p>
+          <% }); %>
+        </section>
 
-        <div class="form-section-label">Proof of Income (Optional)</div>
-        <div class="form-group">
-          <label>Bank Statements / Pay Stubs</label>
-          <input type="file" name="income_docs" id="income-docs" accept="image/*,application/pdf" multiple>
-        </div>
-        <p class="field-hint">Optional. Select up to <%= maxIncomeDocs %> files at once: recent bank statements, pay stubs, or both (JPEG, PNG or PDF). Photos are resized automatically; PDFs can't be, so keep all your files under 4&nbsp;MB in total. Stored securely and never shared publicly.</p>
-
-        <div class="form-section-label">Emergency Contact</div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Full Name <span class="required">*</span></label>
-            <input type="text" name="emergency_contact_name" placeholder="Contact's full name" required minlength="2" maxlength="100" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+        <section class="apply-card">
+          <div class="card-head"><span class="step-num">5</span><h3>Emergency Contact</h3></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Full Name <span class="required">*</span></label>
+              <input type="text" name="emergency_contact_name" placeholder="Contact's full name" required minlength="2" maxlength="100" pattern="[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]+" title="Letters, spaces, apostrophes and hyphens only">
+            </div>
+            <div class="form-group">
+              <label>Relationship <span class="required">*</span></label>
+              <input type="text" name="emergency_contact_relationship" placeholder="e.g. Parent, Sibling, Friend" required minlength="2" maxlength="50">
+            </div>
           </div>
-          <div class="form-group">
-            <label>Relationship <span class="required">*</span></label>
-            <input type="text" name="emergency_contact_relationship" placeholder="e.g. Parent, Sibling, Friend" required minlength="2" maxlength="50">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Phone Number <span class="required">*</span></label>
+              <input type="tel" name="emergency_contact_phone" placeholder="(555) 123-4567" required minlength="7" maxlength="20" pattern="[0-9()+\-. ]{7,20}" title="Digits, spaces and ()+-. only, at least 7 digits">
+            </div>
+            <div class="form-group">
+              <label>Email <span class="required">*</span></label>
+              <input type="email" name="emergency_contact_email" placeholder="contact@email.com" required maxlength="200">
+            </div>
           </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Phone Number <span class="required">*</span></label>
-            <input type="tel" name="emergency_contact_phone" placeholder="(555) 123-4567" required minlength="7" maxlength="20" pattern="[0-9()+\-. ]{7,20}" title="Digits, spaces and ()+-. only, at least 7 digits">
-          </div>
-          <div class="form-group">
-            <label>Email <span class="required">*</span></label>
-            <input type="email" name="emergency_contact_email" placeholder="contact@email.com" required maxlength="200">
-          </div>
-        </div>
+        </section>
 
         <button type="submit" class="apply-submit" id="apply-submit">
           Continue to Payment
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
       </form>
+      <% } %>
     </div>
   </div>
 </section>
 
+<% if (view === 'form') { %>
 <!-- STRIPE CHECKOUT MODAL -->
 <div class="checkout-overlay" id="checkout-overlay">
   <div class="checkout-modal">
@@ -408,6 +640,7 @@ body {
     <div id="checkout"></div>
   </div>
 </div>
+<% } %>
 
 <!-- FOOTER -->
 <footer class="footer">
@@ -480,10 +713,28 @@ if (navMobile) {
   }
 })();
 
+// Upload boxes show the chosen file's name; the end date can't be before the start.
+(function () {
+  document.querySelectorAll('.upload-box').forEach(function (box) {
+    var input = box.querySelector('.upload-input');
+    var name = box.querySelector('.upload-name');
+    var empty = name.textContent;
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      name.textContent = file ? file.name : empty;
+      box.classList.toggle('has-file', !!file);
+    });
+  });
+  var start = document.getElementById('apartment-start');
+  var end = document.getElementById('apartment-end');
+  if (start && end) start.addEventListener('change', function () { end.min = start.value; });
+})();
+
 // ===== Embedded Stripe Checkout =====
 (function () {
   var publishableKey = '<%= stripePublishableKey %>';
   var form = document.getElementById('apply-form');
+  if (!form) return; // sign-in and Request Access views have no application form
   var submitBtn = document.getElementById('apply-submit');
   var overlay = document.getElementById('checkout-overlay');
   var closeBtn = document.getElementById('checkout-close');
@@ -514,7 +765,8 @@ if (navMobile) {
   // the browser can't decode are sent as-is and caught by the size check below.
   var MAX_TOTAL_UPLOAD = 4 * 1024 * 1024;
   var SKIP_COMPRESS_UNDER = 900 * 1024;
-  var MAX_INCOME_DOCS = <%= maxIncomeDocs %>;
+  // Photo ID front/back, then the four proof-of-income slots.
+  var FILE_FIELDS = ['id_front', 'id_back'].concat(<%- JSON.stringify(incomeSlots.map(function (s) { return s.field; })) %>);
   var TOO_LARGE_MSG = 'Your files are too large to upload together. Photos are resized automatically, so this is usually caused by large PDFs. Please keep all files under 4 MB in total (or upload photos instead of PDFs), then try again.';
 
   function shrinkImage(file, maxDim, quality) {
@@ -562,22 +814,27 @@ if (navMobile) {
     try {
       // Multipart (includes the photo-ID files); let the browser set the boundary.
       var fd = new FormData(form);
+      var originals = {};
+      FILE_FIELDS.forEach(function (field) {
+        var file = fd.get(field);
+        if (file instanceof File && file.size) originals[field] = file;
+        else fd.delete(field); // never send an empty file part
+      });
       var total = 0;
-      for (var field of ['id_front', 'id_back']) {
-        var original = fd.get(field);
-        if (!(original instanceof File) || !original.size) continue;
-        var prepared = await prepareUpload(original);
+      for (var field in originals) {
+        var prepared = await prepareUpload(originals[field]);
         fd.set(field, prepared, prepared.name);
         total += prepared.size;
       }
-      // Optional bank statements / pay stubs: same treatment, many files.
-      var docs = fd.getAll('income_docs').filter(function (d) { return d instanceof File && d.size; });
-      fd.delete('income_docs');
-      if (docs.length > MAX_INCOME_DOCS) { showError('Please upload at most ' + MAX_INCOME_DOCS + ' bank statement / pay stub files.'); submitBtn.disabled = false; submitBtn.textContent = 'Continue to Payment'; return; }
-      for (var doc of docs) {
-        var preparedDoc = await prepareUpload(doc);
-        fd.append('income_docs', preparedDoc, preparedDoc.name);
-        total += preparedDoc.size;
+      // Six files can add up: before giving up, shrink every photo harder.
+      if (total > MAX_TOTAL_UPLOAD) {
+        total = 0;
+        for (var key in originals) {
+          var file = originals[key];
+          var smaller = /^image\//.test(file.type || '') ? await shrinkImage(file, 1400, 0.65) : file;
+          fd.set(key, smaller, smaller.name);
+          total += smaller.size;
+        }
       }
       if (total > MAX_TOTAL_UPLOAD) { showError(TOO_LARGE_MSG); submitBtn.disabled = false; submitBtn.textContent = 'Continue to Payment'; return; }
 

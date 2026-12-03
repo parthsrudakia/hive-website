@@ -6,6 +6,8 @@ const pool = require('../db/pool');
 const { sendMail, confirmationHtml, PAID_APP_NOTIFY_EMAILS } = require('./mailer');
 const { completeApplication } = require('./portalApplications');
 const { SITE_URL } = require('./seo');
+const { groupIncomeDocs, INCOME_DOC_TYPES } = require('./incomeDocs');
+const { apartmentSummary } = require('./apartmentDetails');
 
 const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -49,9 +51,13 @@ async function finalizePaidApplication(session) {
     // so the links in this email never expire and the IDs stay private.
     const idLink = (side) => `${SITE_URL}/admin/paid-applications/${app.id}/id/${side}`;
     const idCell = (path, side) => path ? `<a href="${idLink(side)}" style="color:#d4920b;">View (admin login required)</a>` : 'Not provided';
-    const docsCell = (Array.isArray(a.income_docs) ? a.income_docs : [])
-      .map((doc, i) => `<a href="${SITE_URL}/admin/paid-applications/${app.id}/doc/${i}" style="color:#d4920b;">${escapeHtml(doc.name || `Document ${i + 1}`)}</a>`)
-      .join('<br>');
+    // One row per document type; links go through the admin login.
+    const docGroups = groupIncomeDocs(a.income_docs);
+    const docRows = docGroups.length
+      ? docGroups.map((g) => row(g.label, g.items
+          .map(({ doc, index }) => `<a href="${SITE_URL}/admin/paid-applications/${app.id}/doc/${index}" style="color:#d4920b;">${escapeHtml(doc.name || `Document ${index + 1}`)}</a>`)
+          .join('<br>'))).join('')
+      : INCOME_DOC_TYPES.map((t) => row(t.label, null)).join('');
     await sendMail({
       to: PAID_APP_NOTIFY_EMAILS,
       replyTo: app.email,
@@ -63,12 +69,15 @@ async function finalizePaidApplication(session) {
           ${row('Last Name', a.last_name)}
           ${row('Email', app.email)}
           ${row('Phone', app.phone)}
+          ${row('Apartment', a.apartment ? escapeHtml(apartmentSummary(a.apartment)) : null)}
+          ${row('Start Date', a.apartment ? escapeHtml(a.apartment.start_date) : null)}
+          ${row('End Date', a.apartment ? escapeHtml(a.apartment.end_date) : null)}
           ${row('Birthdate', a.birthdate)}
           ${row('SSN (last 4)', a.ssn_last4 ? `***-**-${a.ssn_last4}` : null)}
           ${row('LinkedIn / Instagram', a.social_profile ? `<a href="${a.social_profile.startsWith('http') ? a.social_profile : 'https://' + a.social_profile}" style="color:#d4920b;">${a.social_profile}</a>` : null)}
           ${row('Photo ID — Front', idCell(a.id_front_path, 'front'))}
           ${row('Photo ID — Back', idCell(a.id_back_path, 'back'))}
-          ${row('Bank Statements / Pay Stubs', docsCell)}
+          ${docRows}
           ${row('Emergency Contact', a.emergency_contact_name)}
           ${row('Emergency — Phone', a.emergency_contact_phone)}
           ${row('Emergency — Email', a.emergency_contact_email)}
