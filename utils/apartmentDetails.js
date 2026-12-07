@@ -147,11 +147,14 @@ function roomOptions(rooms, today = todayInNewYork()) {
   const groups = [];
   const byKey = new Map();
   for (const r of rooms) {
-    const key = `${r.building || ''}|${r.street}`;
-    let group = byKey.get(key);
+    // Some units carry the city in the street ("628 Summit Ave, Jersey City,
+    // NJ 07306") and some don't: group on the street part only.
+    const street = r.street.split(',')[0].trim();
+    const label = r.building ? `${r.building}, ${street}` : street;
+    let group = byKey.get(label);
     if (!group) {
-      group = { label: r.building ? `${r.building}, ${r.street}` : r.street, options: [] };
-      byKey.set(key, group);
+      group = { label, options: [] };
+      byKey.set(label, group);
       groups.push(group);
     }
     const earliest = earliestStart(r, today);

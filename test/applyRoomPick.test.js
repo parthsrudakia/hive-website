@@ -155,6 +155,9 @@ test('"New York or not listed" needs the typed address, as before', () => {
 });
 
 test('the dropdown groups rooms by building with price and move-in date', () => {
+  // Same building, street stored with and without the city: one group.
+  const withCity = { ...rooms()[0], room_id: '33333333-3333-4333-8333-000000000004', room: '3', street: '2 Journal Sq Plaza, Jersey City, NJ 07306' };
+  assert.equal(roomOptions([...rooms(), withCity], TODAY)[0].options.length, 3);
   const groups = roomOptions(rooms(), TODAY);
   assert.deepEqual(groups.map((g) => g.label), ['Singh Tower, 2 Journal Sq Plaza', '505 Summit Ave']);
   assert.deepEqual(groups[0].options.map((o) => o.label), [
