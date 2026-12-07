@@ -186,6 +186,17 @@ body {
   border-radius: 0; outline: none; transition: border-color 0.3s;
 }
 .form-group select:focus { border-color: var(--accent-text); }
+/* Apartment Details: the picked room's address and price */
+.room-summary {
+  display: grid; gap: 8px; padding: 16px 18px; background: var(--cream);
+  border-left: 3px solid var(--accent); font-size: 0.9rem; color: var(--ink); line-height: 1.5;
+}
+.room-summary[hidden], .typed-address[hidden] { display: none; }
+.room-summary-label {
+  display: inline-block; min-width: 92px; font-size: 0.72rem; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+}
+.typed-address { display: flex; flex-direction: column; gap: inherit; }
 .gate-alt {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px;
   margin-top: 28px; font-size: 0.9rem; color: var(--muted);
@@ -506,38 +517,63 @@ body {
 
         <section class="apply-card">
           <div class="card-head"><span class="step-num">2</span><h3>Apartment Details</h3></div>
+          <% var hasRooms = roomGroups && roomGroups.length > 0; %>
+          <% if (hasRooms) { %>
           <div class="form-group">
-            <label>Address <span class="required">*</span></label>
-            <input type="text" name="apartment_address" placeholder="Street address" required minlength="3" maxlength="200">
+            <label for="apartment-choice">Room <span class="required">*</span></label>
+            <select name="apartment_choice" id="apartment-choice" required>
+              <option value="" selected disabled>Choose your room</option>
+              <% roomGroups.forEach(function (g) { %>
+              <optgroup label="<%= g.label %>">
+                <% g.options.forEach(function (o) { %>
+                <option value="<%= o.value %>" data-address="<%= o.address %>" data-rent="<%= o.rent %>" data-breakdown="<%= o.rentBreakdown || '' %>" data-deposit="<%= o.deposit %>" data-available="<%= o.availability %>" data-min-start="<%= o.minStart %>"><%= o.label %></option>
+                <% }) %>
+              </optgroup>
+              <% }) %>
+              <option value="<%= otherChoice %>">New York or not listed</option>
+            </select>
           </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label>Apt # <span class="required">*</span></label>
-              <input type="text" name="apartment_unit" placeholder="e.g. 12B" required maxlength="20">
-            </div>
-            <div class="form-group">
-              <label>Room # <span class="required">*</span></label>
-              <input type="text" name="apartment_room" placeholder="e.g. 3" required maxlength="20">
-            </div>
+          <div class="room-summary" id="room-summary" hidden>
+            <div><span class="room-summary-label">Address</span><span id="room-summary-address"></span></div>
+            <div><span class="room-summary-label">Rent</span><span id="room-summary-rent"></span></div>
+            <div><span class="room-summary-label">Deposit</span><span id="room-summary-deposit"></span></div>
+            <div><span class="room-summary-label">Available</span><span id="room-summary-available"></span></div>
           </div>
-          <div class="form-row">
+          <% } %>
+          <div class="typed-address" id="typed-address"<% if (hasRooms) { %> hidden<% } %>>
             <div class="form-group">
-              <label>City <span class="required">*</span></label>
-              <input type="text" name="apartment_city" placeholder="e.g. Jersey City" required minlength="2" maxlength="60">
+              <label>Address <span class="required">*</span></label>
+              <input type="text" name="apartment_address" placeholder="Street address" required minlength="3" maxlength="200"<% if (hasRooms) { %> disabled<% } %>>
             </div>
-            <div class="form-group">
-              <label>Zip Code <span class="required">*</span></label>
-              <input type="text" name="apartment_zip" placeholder="e.g. 07306" required inputmode="numeric" pattern="[0-9]{{5}}(-[0-9]{{4}})?" maxlength="10" title="5-digit Zip Code">
+            <div class="form-row">
+              <div class="form-group">
+                <label>Apt # <span class="required">*</span></label>
+                <input type="text" name="apartment_unit" placeholder="e.g. 12B" required maxlength="20"<% if (hasRooms) { %> disabled<% } %>>
+              </div>
+              <div class="form-group">
+                <label>Room # <span class="required">*</span></label>
+                <input type="text" name="apartment_room" placeholder="e.g. 3" required maxlength="20"<% if (hasRooms) { %> disabled<% } %>>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>City <span class="required">*</span></label>
+                <input type="text" name="apartment_city" placeholder="e.g. New York" required minlength="2" maxlength="60"<% if (hasRooms) { %> disabled<% } %>>
+              </div>
+              <div class="form-group">
+                <label>Zip Code <span class="required">*</span></label>
+                <input type="text" name="apartment_zip" placeholder="e.g. 10022" required inputmode="numeric" pattern="[0-9]{{5}}(-[0-9]{{4}})?" maxlength="10" title="5-digit Zip Code"<% if (hasRooms) { %> disabled<% } %>>
+              </div>
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
               <label>Start Date <span class="required">*</span></label>
-              <input type="date" name="apartment_start" id="apartment-start" required>
+              <input type="date" name="apartment_start" id="apartment-start" min="<%= today %>" required>
             </div>
             <div class="form-group">
               <label>End Date <span class="required">*</span></label>
-              <input type="date" name="apartment_end" id="apartment-end" required>
+              <input type="date" name="apartment_end" id="apartment-end" min="<%= today %>" required>
             </div>
           </div>
         </section>
@@ -727,7 +763,34 @@ if (navMobile) {
   });
   var start = document.getElementById('apartment-start');
   var end = document.getElementById('apartment-end');
-  if (start && end) start.addEventListener('change', function () { end.min = start.value; });
+  var today = start ? start.min : '';
+  if (start && end) start.addEventListener('change', function () { end.min = start.value || today; });
+
+  // Apartment Details: a listed NJ room shows its address and price; "New
+  // York or not listed" brings back the typed address fields.
+  var choice = document.getElementById('apartment-choice');
+  if (choice) {
+    var typed = document.getElementById('typed-address');
+    var summary = document.getElementById('room-summary');
+    var set = function (id, text) { document.getElementById(id).textContent = text; };
+    choice.addEventListener('change', function () {
+      var opt = choice.options[choice.selectedIndex];
+      var other = choice.value === '<%= otherChoice %>';
+      typed.hidden = !other;
+      typed.querySelectorAll('input').forEach(function (i) { i.disabled = !other; });
+      summary.hidden = other || !choice.value;
+      if (!other && choice.value) {
+        set('room-summary-address', opt.dataset.address);
+        set('room-summary-rent', opt.dataset.rent + ' a month' + (opt.dataset.breakdown ? ' (' + opt.dataset.breakdown + ')' : ''));
+        set('room-summary-deposit', opt.dataset.deposit);
+        set('room-summary-available', opt.dataset.available);
+      }
+      var minStart = (!other && opt.dataset.minStart) || today;
+      start.min = minStart;
+      if (start.value && start.value < minStart) start.value = '';
+      end.min = start.value || minStart;
+    });
+  }
 })();
 
 // ===== Embedded Stripe Checkout =====

@@ -12,7 +12,7 @@ const COMPLETE_TIMEOUT_MS = 20000;
 // Portal answers that mean the invite can't be used (show the invitation
 // message, or stop retrying the agreement).
 const INVITE_REJECTIONS = new Set(['not_found', 'expired', 'used', 'cancelled', 'invalid_request']);
-const COMPLETE_REJECTIONS = new Set(['invalid_request', 'invalid_dates', 'not_found', 'expired', 'cancelled', 'used']);
+const COMPLETE_REJECTIONS = new Set(['invalid_request', 'invalid_dates', 'room_unavailable', 'not_found', 'expired', 'cancelled', 'used']);
 
 function portalConfig(env = process.env) {
   const baseUrl = portalBaseUrl(env);
@@ -101,13 +101,82 @@ async function fetchInvite(token, opts = {}) {
   return { status: 'unavailable', invite: null, error: `Portal answered ${r.httpStatus}` };
 }
 
+// ---------------------------------------------------------------------------
+// New Jersey rooms an approved applicant can pick on /apply-now. The portal
+// decides which rooms qualify (in inventory, NJ, priced, full address); New
+// York never appears and stays on the manual agreement. Cached briefly so the
+// form and its submit don't each wait on the portal.
+const ROOMS_TIMEOUT_MS = 5000;
+const ROOMS_CACHE_MS = 60 * 1000;
+let roomsCache = null; // { at, rooms }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function cleanText(v, max = 200) {
+  return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+function moneyOrNull(v) {
+  const n = Number(v);
+  return v !== null && v !== '' && Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+// One room from the portal, or null when it's missing what the form needs.
+function normalizeRoom(r) {
+  if (!r || typeof r !== 'object' || !UUID_RE.test(String(r.room_id || ''))) return null;
+  const rent = r.rent && typeof r.rent === 'object' ? r.rent : {};
+  const total = moneyOrNull(rent.total);
+  const street = cleanText(r.street_address);
+  const unit = cleanText(r.unit_number, 20);
+  const room = cleanText(r.room_number, 20);
+  const address = cleanText(r.address, 300);
+  if (!total || !street || !unit || !room || !address) return null;
+  const availableFrom = isIsoDate(r.available_from) ? r.available_from : null;
+  return {
+    room_id: String(r.room_id).toLowerCase(),
+    building: cleanText(r.building_name, 100) || null,
+    street,
+    unit,
+    room,
+    neighborhood: cleanText(r.neighborhood, 100) || null,
+    address,
+    rent_total: total,
+    rent_base: moneyOrNull(rent.base),
+    rent_services: moneyOrNull(rent.services),
+    available_from: availableFrom
+  };
+}
+
+// status 'ok' with the rooms, or 'unavailable' (portal down, not configured,
+// or an answer we can't read) with an empty list. Never throws.
+async function fetchApplicationRooms(opts = {}) {
+  const now = opts.now ? opts.now() : Date.now();
+  if (!opts.fresh && roomsCache && now - roomsCache.at < ROOMS_CACHE_MS) {
+    return { status: 'ok', rooms: roomsCache.rooms };
+  }
+  const r = await callPortal('/api/applications/rooms', { timeoutMs: ROOMS_TIMEOUT_MS, ...opts });
+  if (r.unavailable) return { status: 'unavailable', rooms: [], error: r.error };
+  if (r.httpStatus !== 200 || !Array.isArray(r.data.rooms)) {
+    return { status: 'unavailable', rooms: [], error: `Portal answered ${r.httpStatus}` };
+  }
+  const rooms = r.data.rooms.map(normalizeRoom).filter(Boolean);
+  roomsCache = { at: now, rooms };
+  return { status: 'ok', rooms };
+}
+
+function clearRoomsCache() {
+  roomsCache = null;
+}
+
 // Reports a paid applicant to the portal, which sends the agreement. Only the
-// applicant's own details go over; rent, deposit and room come from the
-// invite on the portal side. outcome is 'sent', 'retry' (try again later) or
-// 'failed' (the portal refused; retrying won't help).
+// applicant's own details go over: with an invite, rent, deposit and room come
+// from the invite; with a room picked on the form (room_id), the portal takes
+// the rent and deposit from that room. outcome is 'sent', 'retry' (try again
+// later) or 'failed' (the portal refused; retrying won't help).
 async function completeApplication(payload, opts = {}) {
   const body = {
-    token: payload.token,
+    // An invite always wins: its terms were set by the team.
+    ...(payload.token ? { token: payload.token } : { room_id: payload.room_id }),
     full_name: payload.full_name,
     email: payload.email,
     phone: payload.phone,
@@ -149,5 +218,7 @@ module.exports = {
   todayInNewYork,
   leaseDatesError,
   fetchInvite,
+  fetchApplicationRooms,
+  clearRoomsCache,
   completeApplication
 };

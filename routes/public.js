@@ -32,7 +32,8 @@ const {
 } = require('../utils/markets');
 const { PUBLIC_LISTING_SQL } = require('../utils/listingVisibility');
 const { INCOME_DOC_TYPES, INCOME_SLOTS, INCOME_DOCS_REQUIRED } = require('../utils/incomeDocs');
-const { readApartment } = require('../utils/apartmentDetails');
+const { readApartment, roomOptions, todayInNewYork, OTHER_CHOICE } = require('../utils/apartmentDetails');
+const { fetchApplicationRooms } = require('../utils/portalApplications');
 const { checkApplyLogin, hasApplyAccess } = require('../utils/applyAccess');
 
 // Cached, CDN-friendly proxy for listing photos — see utils/imageProxy.js.
@@ -833,12 +834,21 @@ function applyNowLocals(res, view, extra = {}) {
     incomeDocTypes: INCOME_DOC_TYPES,
     incomeSlots: INCOME_SLOTS,
     incomeDocsRequired: INCOME_DOCS_REQUIRED,
+    // NJ rooms for the Apartment Details dropdown; empty means the typed
+    // address fields only (the portal couldn't be reached).
+    roomGroups: [],
+    otherChoice: OTHER_CHOICE,
+    today: todayInNewYork(),
     paymentsEnabled: !!stripe && !!res.app.locals.stripePublishableKey
   }, extra);
 }
 
-router.get('/apply-now', (req, res) => {
-  res.render('public/apply-now', applyNowLocals(res, hasApplyAccess(req) ? 'form' : 'login'));
+router.get('/apply-now', async (req, res) => {
+  if (!hasApplyAccess(req)) return res.render('public/apply-now', applyNowLocals(res, 'login'));
+  // The dropdown lists the NJ rooms the portal can send an agreement for.
+  const { rooms, status, error } = await fetchApplicationRooms();
+  if (status !== 'ok') console.warn(`[apply-now] Room list unavailable, showing typed address fields: ${error}`);
+  res.render('public/apply-now', applyNowLocals(res, 'form', { roomGroups: roomOptions(rooms) }));
 });
 
 router.post('/apply-now/login', applyLoginLimiter, (req, res) => {
@@ -1007,7 +1017,14 @@ router.post('/apply-now/session', applyNowLimiter, requireApplyAccess, handleIdU
     ]);
     if (fieldError) return res.status(400).json({ error: fieldError });
     // Same order as the form: apartment, photo ID, then proof of income.
-    const { apartment, error: apartmentError } = readApartment(body);
+    // A picked NJ room is checked against the portal's current list, so the
+    // rent and address always come from the portal, never from the form.
+    const choice = String(body.apartment_choice || '').trim().toLowerCase();
+    const roomList = choice === OTHER_CHOICE ? { status: 'ok', rooms: [] } : await fetchApplicationRooms();
+    if (choice && choice !== OTHER_CHOICE && roomList.status !== 'ok') {
+      return res.status(503).json({ error: "We couldn't check that room just now. Please try again in a minute." });
+    }
+    const { apartment, error: apartmentError } = readApartment(body, { rooms: roomList.rooms });
     if (apartmentError) return res.status(400).json({ error: apartmentError });
     if (!idFront || !idBack) {
       return res.status(400).json({ error: 'Please upload both the front and back of your photo ID.' });
@@ -1065,11 +1082,16 @@ router.post('/apply-now/session', applyNowLimiter, requireApplyAccess, handleIdU
       identity_token: crypto.randomUUID()
     };
 
+    // A picked NJ room also fills the columns the automatic agreement reads
+    // once the fee is paid (utils/tenantApplication.js).
+    const pickedRoom = apartment.portal_room_id || null;
     const { rows } = await pool.query(
-      `INSERT INTO tenant_applications (full_name, email, phone, answers, amount_cents, payment_status)
-       VALUES ($1, $2, $3, $4, $5, 'pending')
+      `INSERT INTO tenant_applications (full_name, email, phone, answers, amount_cents, payment_status,
+                                        portal_room_id, lease_start, lease_end)
+       VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8)
        RETURNING id`,
-      [full_name, email, phone, answers, APPLICATION_FEE_CENTS]
+      [full_name, email, phone, answers, APPLICATION_FEE_CENTS,
+        pickedRoom, pickedRoom ? apartment.start_date : null, pickedRoom ? apartment.end_date : null]
     );
     const appId = rows[0].id;
 

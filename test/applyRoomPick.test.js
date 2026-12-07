@@ -1,0 +1,334 @@
+'use strict';
+
+// Apartment Details with the NJ room dropdown: the room list from the portal,
+// the checks on a picked room, and the application row that queues the
+// automatic agreement. New York (or anything not listed) keeps the typed
+// address and the manual agreement.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'room-pick-test-secret';
+process.env.SITE_URL = 'https://www.hiveny.com';
+process.env.STRIPE_SECRET_KEY = 'sk_test_fake';
+process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_fake';
+process.env.APPLY_NOW_USERNAME = 'GuestTest';
+process.env.APPLY_NOW_PASSWORD = 'test-only-pass';
+process.env.PORTAL_URL = 'https://portal.test';
+process.env.APPLICATIONS_API_KEY = 'test-key';
+
+const ROOM_NOW = '33333333-3333-4333-8333-000000000001';
+const ROOM_LATER = '33333333-3333-4333-8333-000000000002';
+const ROOM_OTHER_BUILDING = '33333333-3333-4333-8333-000000000003';
+
+// Fixed "today" for the pure checks below.
+const TODAY = '2026-12-08';
+const portalRooms = [
+  {
+    room_id: ROOM_NOW, property_id: 'p1', building_name: 'Singh Tower', street_address: '2 Journal Sq Plaza',
+    unit_number: '1504', room_number: '1', neighborhood: 'JSQ',
+    address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306',
+    rent: { base: 1700, services: 125, total: 1825 }, available_from: null
+  },
+  {
+    room_id: ROOM_LATER, property_id: 'p1', building_name: 'Singh Tower', street_address: '2 Journal Sq Plaza',
+    unit_number: '1504', room_number: '2', neighborhood: 'JSQ',
+    address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306',
+    rent: { base: 1650, services: 125, total: 1775 }, available_from: '2099-01-15'
+  },
+  {
+    room_id: ROOM_OTHER_BUILDING, property_id: 'p2', building_name: null, street_address: '505 Summit Ave',
+    unit_number: '4B', room_number: '3', neighborhood: 'The Heights',
+    address: '505 Summit Ave, Apt 4B, Jersey City, NJ',
+    rent: { base: 1500, services: 125, total: 1625 }, available_from: null
+  },
+  // Missing what the form needs: dropped.
+  { room_id: 'not-a-uuid', street_address: 'x', unit_number: '1', room_number: '1', address: 'x', rent: { total: 1 } },
+  { room_id: '33333333-3333-4333-8333-000000000009', street_address: '1 A St', unit_number: '1', room_number: '1', address: '1 A St', rent: { total: null } }
+];
+
+// --- Fake portal and database ----------------------------------------------
+let portalUp = true;
+let portalCalls = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (!String(url).startsWith('https://portal.test/')) return realFetch(url, init);
+  portalCalls++;
+  if (!portalUp) throw new TypeError('fetch failed');
+  if (String(url).endsWith('/api/applications/rooms')) {
+    assert.equal(init.headers.Authorization, 'Bearer test-key');
+    return { status: 200, json: async () => ({ as_of: TODAY, rooms: portalRooms }) };
+  }
+  throw new Error('unexpected portal call: ' + url);
+};
+
+function stub(modulePath, exports) {
+  const resolved = require.resolve(modulePath);
+  require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports, children: [], paths: [] };
+}
+const inserts = [];
+const sessions = new Map();
+stub('../db/pool', {
+  async query(sql, params = []) {
+    if (/SELECT sess FROM/.test(sql)) {
+      return { rows: sessions.has(params[0]) ? [{ sess: JSON.parse(sessions.get(params[0])) }] : [] };
+    }
+    if (/\(sess, expire, sid\)/.test(sql)) {
+      sessions.set(params[2], JSON.stringify(params[0]));
+      return { rows: [{ sid: params[2] }] };
+    }
+    if (/INSERT INTO tenant_applications/.test(sql)) {
+      inserts.push({ sql, params });
+      return { rows: [{ id: 51 }] };
+    }
+    if (/RETURNING hits/.test(sql)) return { rows: [{ hits: 1, expires_at: new Date(Date.now() + 60000) }] };
+    return { rows: [] };
+  }
+});
+stub('../utils/googleReviews', { getGoogleReviews: async () => ({ reviews: [], rating: 0, totalReviews: 0 }) });
+const realStorage = require('../utils/storage');
+let stored = 0;
+stub('../utils/storage', { ...realStorage, storePrivateFile: async (file, prefix) => `${prefix}/file-${++stored}.pdf` });
+const realMailer = require('../utils/mailer');
+stub('../utils/mailer', { ...realMailer, sendMail: async () => {} });
+stub('stripe', () => ({ checkout: { sessions: { create: async () => ({ id: 'cs_test_9', client_secret: 'cs_secret_9' }) } } }));
+
+const { readApartment, roomOptions, apartmentSummary } = require('../utils/apartmentDetails');
+const { fetchApplicationRooms, clearRoomsCache, completeApplication } = require('../utils/portalApplications');
+const app = require('../server');
+
+// --- Pure checks -------------------------------------------------------------
+const rooms = () => portalRooms.slice(0, 3).map((r) => ({
+  room_id: r.room_id, building: r.building_name, street: r.street_address, unit: r.unit_number,
+  room: r.room_number, neighborhood: r.neighborhood, address: r.address,
+  rent_total: r.rent.total, rent_base: r.rent.base, rent_services: r.rent.services, available_from: r.available_from
+}));
+const dates = { apartment_start: '2026-12-15', apartment_end: '2027-06-14' };
+
+test('a picked room takes its address and rent from the portal, not the form', () => {
+  const { apartment, error } = readApartment(
+    { apartment_choice: ROOM_NOW, ...dates, apartment_address: 'typed street', apartment_zip: '99999' },
+    { rooms: rooms(), today: TODAY }
+  );
+  assert.equal(error, undefined);
+  assert.deepEqual(apartment, {
+    portal_room_id: ROOM_NOW,
+    address: '2 Journal Sq Plaza',
+    unit: '1504',
+    room: '1',
+    full_address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306',
+    neighborhood: 'JSQ',
+    rent_total: 1825,
+    start_date: '2026-12-15',
+    end_date: '2027-06-14'
+  });
+  assert.equal(apartmentSummary(apartment), 'Room 1, 2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306');
+});
+
+test('a picked room is checked: still listed, real dates, not before it is free', () => {
+  const read = (body) => readApartment(body, { rooms: rooms(), today: TODAY }).error;
+  assert.match(read({ apartment_choice: '33333333-3333-4333-8333-00000000dead', ...dates }), /no longer available/);
+  assert.equal(read({ apartment_choice: ROOM_NOW, apartment_start: '2026-12-01', apartment_end: '2027-01-01' }), 'The start date must be today or later.');
+  assert.equal(read({ apartment_choice: ROOM_NOW, apartment_start: '2027-01-01', apartment_end: '2027-01-01' }), 'The end date must be after the start date.');
+  assert.equal(read({ apartment_choice: ROOM_LATER, ...dates }), 'This room is available from Jan 15, 2099, so please pick a start date on or after that.');
+  assert.equal(read({ apartment_choice: ROOM_LATER, apartment_start: '2099-01-15', apartment_end: '2099-07-14' }), undefined);
+  assert.equal(read({ ...dates }), 'Please choose your room in Apartment Details.');
+});
+
+test('"New York or not listed" needs the typed address, as before', () => {
+  const read = (body) => readApartment(body, { rooms: rooms(), today: TODAY });
+  assert.equal(read({ apartment_choice: 'other', ...dates }).error, 'Please fill in all the apartment details.');
+  const typed = {
+    apartment_choice: 'other', apartment_address: '123 E 54th St', apartment_unit: '2', apartment_room: '1',
+    apartment_city: 'New York', apartment_zip: '10022', ...dates
+  };
+  assert.deepEqual(read(typed).apartment, {
+    address: '123 E 54th St', unit: '2', room: '1', city: 'New York', zip: '10022',
+    start_date: '2026-12-15', end_date: '2027-06-14'
+  });
+  assert.equal(read({ ...typed, apartment_zip: '1002' }).error, 'Please enter a valid 5-digit Zip Code.');
+  // No dropdown (portal down): typed fields with no choice at all.
+  const { apartment_choice, ...noChoice } = typed;
+  void apartment_choice;
+  assert.equal(readApartment(noChoice, { rooms: [], today: TODAY }).apartment.address, '123 E 54th St');
+});
+
+test('the dropdown groups rooms by building with price and move-in date', () => {
+  const groups = roomOptions(rooms(), TODAY);
+  assert.deepEqual(groups.map((g) => g.label), ['Singh Tower, 2 Journal Sq Plaza', '505 Summit Ave']);
+  assert.deepEqual(groups[0].options.map((o) => o.label), [
+    'Apt 1504, Room 1 · $1,825/month · Available now',
+    'Apt 1504, Room 2 · $1,775/month · Available Jan 15, 2099'
+  ]);
+  assert.deepEqual(groups[0].options[0], {
+    value: ROOM_NOW,
+    label: 'Apt 1504, Room 1 · $1,825/month · Available now',
+    address: 'Room 1, 2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306',
+    rent: '$1,825',
+    rentBreakdown: '$1,700 rent + $125 services',
+    deposit: '$1,825',
+    availability: 'Available now',
+    minStart: TODAY
+  });
+  assert.equal(groups[0].options[1].minStart, '2099-01-15');
+});
+
+test('the room list keeps only complete rooms, is cached, and says when the portal is down', async () => {
+  clearRoomsCache();
+  const first = await fetchApplicationRooms();
+  assert.equal(first.status, 'ok');
+  assert.deepEqual(first.rooms.map((r) => r.room_id), [ROOM_NOW, ROOM_LATER, ROOM_OTHER_BUILDING]);
+  const calls = portalCalls;
+  await fetchApplicationRooms();
+  assert.equal(portalCalls, calls, 'second read comes from the cache');
+
+  portalUp = false;
+  try {
+    const down = await fetchApplicationRooms({ fresh: true });
+    assert.equal(down.status, 'unavailable');
+    assert.deepEqual(down.rooms, []);
+  } finally {
+    portalUp = true;
+    clearRoomsCache();
+  }
+});
+
+test('the agreement call sends the room id, and a refused room stops the retries', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(JSON.parse(init.body));
+    return { status: 400, json: async () => ({ ok: false, status: 'room_unavailable', error: 'That room is no longer available.' }) };
+  };
+  const r = await completeApplication({
+    room_id: ROOM_NOW, full_name: 'Dana Smith', email: 'dana@example.com', phone: '555',
+    start_date: '2026-12-15', end_date: '2027-06-14', website_application_id: 51
+  }, { fetchImpl });
+  assert.deepEqual(calls[0], {
+    room_id: ROOM_NOW, full_name: 'Dana Smith', email: 'dana@example.com', phone: '555',
+    start_date: '2026-12-15', end_date: '2027-06-14', website_application_id: '51'
+  });
+  assert.deepEqual(r, { outcome: 'failed', status: 'room_unavailable', error: 'That room is no longer available.' });
+});
+
+// --- Through the website ------------------------------------------------------
+let server;
+let baseUrl;
+let cookie = '';
+
+test.before(async () => {
+  await new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => {
+      baseUrl = `http://127.0.0.1:${server.address().port}`;
+      resolve();
+    });
+  });
+  const res = await realFetch(`${baseUrl}/apply-now/login`, {
+    method: 'POST', redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ username: 'GuestTest', password: 'test-only-pass' })
+  });
+  cookie = res.headers.getSetCookie().find((c) => c.startsWith('connect.sid=')).split(';')[0];
+});
+
+test.after(() => new Promise((resolve) => server.close(resolve)));
+
+const formPage = async () => (await realFetch(`${baseUrl}/apply-now`, { headers: { cookie } })).text();
+
+function form(apartment) {
+  const fd = new FormData();
+  const fields = {
+    first_name: 'Dana', last_name: 'Smith', email: 'dana@example.com', phone: '555-123-4567',
+    birthdate: '1995-04-02', ssn_last4: '1234', social_profile: 'https://linkedin.com/in/dana',
+    emergency_contact_name: 'Sam Smith', emergency_contact_phone: '555-987-6543',
+    emergency_contact_email: 'sam@example.com', emergency_contact_relationship: 'Parent',
+    ...apartment
+  };
+  for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+  const pdf = (name) => new File([Buffer.from('%PDF-1.4 test')], name, { type: 'application/pdf' });
+  fd.append('id_front', pdf('front.pdf'));
+  fd.append('id_back', pdf('back.pdf'));
+  return fd;
+}
+
+async function submit(fd) {
+  const res = await realFetch(`${baseUrl}/apply-now/session`, { method: 'POST', body: fd, headers: { cookie } });
+  return { status: res.status, body: await res.json() };
+}
+
+test('the form offers the NJ rooms and hides the typed address until "New York or not listed"', async () => {
+  clearRoomsCache();
+  const html = await formPage();
+  assert.match(html, /<select name="apartment_choice" id="apartment-choice" required>/);
+  assert.match(html, /<optgroup label="Singh Tower, 2 Journal Sq Plaza">/);
+  assert.match(html, new RegExp(`<option value="${ROOM_NOW}"[^>]*data-rent="\\$1,825"[^>]*data-deposit="\\$1,825"`));
+  assert.match(html, /Apt 1504, Room 1 · \$1,825\/month · Available now<\/option>/);
+  assert.match(html, /<option value="other">New York or not listed<\/option>/);
+  assert.match(html, /<div class="typed-address" id="typed-address" hidden>/);
+  assert.match(html, /name="apartment_address"[^>]*required[^>]* disabled>/);
+});
+
+test('with the portal down, the form falls back to the typed address', async () => {
+  clearRoomsCache();
+  portalUp = false;
+  try {
+    const html = await formPage();
+    assert.doesNotMatch(html, /id="apartment-choice"/);
+    assert.match(html, /<div class="typed-address" id="typed-address">/);
+    assert.doesNotMatch(html, /name="apartment_address"[^>]* disabled>/);
+  } finally {
+    portalUp = true;
+    clearRoomsCache();
+  }
+});
+
+test('a picked room is saved with the room id and dates that queue the agreement', async () => {
+  inserts.length = 0;
+  const start = '2099-02-01';
+  const r = await submit(form({ apartment_choice: ROOM_LATER, apartment_start: start, apartment_end: '2099-08-01' }));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [{ sql, params }] = inserts;
+  assert.match(sql, /portal_room_id, lease_start, lease_end/);
+  assert.equal(params[5], ROOM_LATER);
+  assert.equal(params[6], start);
+  assert.equal(params[7], '2099-08-01');
+  assert.equal(params[3].apartment.full_address, '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306');
+  assert.equal(params[3].apartment.rent_total, 1775);
+});
+
+test('"New York or not listed" is saved without a room, so the team sends the agreement', async () => {
+  inserts.length = 0;
+  const r = await submit(form({
+    apartment_choice: 'other', apartment_address: '123 E 54th St', apartment_unit: '2', apartment_room: '1',
+    apartment_city: 'New York', apartment_zip: '10022', apartment_start: '2099-02-01', apartment_end: '2099-08-01'
+  }));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [{ params }] = inserts;
+  assert.equal(params[5], null);
+  assert.equal(params[6], null);
+  assert.equal(params[7], null);
+  assert.equal(params[3].apartment.city, 'New York');
+});
+
+test('a room that left the list is refused before payment', async () => {
+  inserts.length = 0;
+  const r = await submit(form({ apartment_choice: '33333333-3333-4333-8333-00000000dead', apartment_start: '2099-02-01', apartment_end: '2099-08-01' }));
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /no longer available/);
+  assert.equal(inserts.length, 0);
+});
+
+test('a picked room is not accepted blind when the portal is down', async () => {
+  clearRoomsCache();
+  portalUp = false;
+  inserts.length = 0;
+  try {
+    const r = await submit(form({ apartment_choice: ROOM_NOW, apartment_start: '2099-02-01', apartment_end: '2099-08-01' }));
+    assert.equal(r.status, 503);
+    assert.match(r.body.error, /couldn't check that room/);
+    assert.equal(inserts.length, 0);
+  } finally {
+    portalUp = true;
+    clearRoomsCache();
+  }
+});
