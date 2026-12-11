@@ -197,6 +197,33 @@ body {
   letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
 }
 .typed-address { display: flex; flex-direction: column; gap: inherit; }
+/* Searchable room picker (built over the select by the script below) */
+.room-picker { position: relative; }
+.room-picker input[type="search"] {
+  width: 100%; font-family: var(--sans); font-size: 0.92rem; color: var(--ink);
+  padding: 14px 16px; border: 1px solid var(--warm); background: var(--white);
+  border-radius: 0; outline: none; transition: border-color 0.3s; -webkit-appearance: none;
+}
+.room-picker input[type="search"]:focus { border-color: var(--accent-text); }
+.room-list {
+  position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: 0; padding: 0;
+  list-style: none; max-height: 320px; overflow-y: auto; background: var(--white);
+  border: 1px solid var(--accent-text); border-top: none; box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+}
+.room-list[hidden] { display: none; }
+.room-list .room-group {
+  padding: 10px 16px 4px; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--muted);
+}
+.room-list .room-item { padding: 10px 16px; font-size: 0.9rem; color: var(--ink); cursor: pointer; line-height: 1.4; }
+.room-list .room-item[aria-selected="true"], .room-list .room-item:hover { background: var(--cream); }
+.room-list .room-empty { padding: 12px 16px; font-size: 0.88rem; color: var(--muted); }
+.select-under-picker {
+  position: absolute; left: 0; bottom: 0; width: 100%; height: 1px; opacity: 0; pointer-events: none;
+}
+.room-terms { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.room-terms input[readonly] { background: var(--cream); color: var(--ink); cursor: default; }
+@media (max-width: 560px) { .room-terms { grid-template-columns: 1fr; } }
 .gate-alt {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px;
   margin-top: 28px; font-size: 0.9rem; color: var(--muted);
@@ -519,25 +546,35 @@ body {
           <div class="card-head"><span class="step-num">2</span><h3>Apartment Details</h3></div>
           <% var hasRooms = roomGroups && roomGroups.length > 0; %>
           <% if (hasRooms) { %>
-          <div class="form-group">
-            <label for="apartment-choice">Room <span class="required">*</span></label>
+          <div class="form-group room-picker" id="room-picker">
+            <label for="apartment-choice" id="room-label">Room <span class="required">*</span></label>
             <select name="apartment_choice" id="apartment-choice" required>
               <option value="" selected disabled>Choose your room</option>
               <% roomGroups.forEach(function (g) { %>
               <optgroup label="<%= g.label %>">
                 <% g.options.forEach(function (o) { %>
-                <option value="<%= o.value %>" data-address="<%= o.address %>" data-rent="<%= o.rent %>" data-breakdown="<%= o.rentBreakdown || '' %>" data-deposit="<%= o.deposit %>" data-available="<%= o.availability %>" data-min-start="<%= o.minStart %>"><%= o.label %></option>
+                <option value="<%= o.value %>" data-address="<%= o.address %>" data-rent="<%= o.rent %>" data-total="<%= o.total %>" data-breakdown="<%= o.rentBreakdown || '' %>" data-deposit="<%= o.deposit %>" data-available="<%= o.availability %>" data-min-start="<%= o.minStart %>"><%= o.label %></option>
                 <% }) %>
               </optgroup>
               <% }) %>
               <option value="<%= otherChoice %>">New York or not listed</option>
             </select>
           </div>
-          <div class="room-summary" id="room-summary" hidden>
+          <div class="room-summary" id="room-summary" hidden data-full-month-until="<%= fullMonthUntilDay %>">
             <div><span class="room-summary-label">Address</span><span id="room-summary-address"></span></div>
-            <div><span class="room-summary-label">Rent</span><span id="room-summary-rent"></span></div>
-            <div><span class="room-summary-label">Deposit</span><span id="room-summary-deposit"></span></div>
             <div><span class="room-summary-label">Available</span><span id="room-summary-available"></span></div>
+            <div class="room-terms">
+              <div class="form-group">
+                <label for="room-rent">Monthly Rent</label>
+                <input type="text" id="room-rent" readonly tabindex="-1">
+                <span class="field-hint" id="room-rent-breakdown"></span>
+              </div>
+              <div class="form-group">
+                <label for="room-deposit">Security Deposit</label>
+                <input type="text" id="room-deposit" readonly tabindex="-1">
+              </div>
+            </div>
+            <div id="room-first-month" hidden><span class="room-summary-label">First month</span><span id="room-first-month-text"></span></div>
           </div>
           <% } %>
           <div class="typed-address" id="typed-address"<% if (hasRooms) { %> hidden<% } %>>
@@ -645,14 +682,15 @@ body {
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label>Phone Number <span class="required">*</span></label>
-              <input type="tel" name="emergency_contact_phone" placeholder="(555) 123-4567" required minlength="7" maxlength="20" pattern="[0-9()+\-. ]{7,20}" title="Digits, spaces and ()+-. only, at least 7 digits">
+              <label>Phone Number</label>
+              <input type="tel" name="emergency_contact_phone" id="ec-phone" placeholder="(555) 123-4567" minlength="7" maxlength="20" pattern="[0-9()+\-. ]{7,20}" title="Digits, spaces and ()+-. only, at least 7 digits">
             </div>
             <div class="form-group">
-              <label>Email <span class="required">*</span></label>
-              <input type="email" name="emergency_contact_email" placeholder="contact@email.com" required maxlength="200">
+              <label>Email</label>
+              <input type="email" name="emergency_contact_email" id="ec-email" placeholder="contact@email.com" maxlength="200">
             </div>
           </div>
+          <p class="field-hint">A phone number or an email for your contact, at least one.</p>
         </section>
 
         <button type="submit" class="apply-submit" id="apply-submit">
@@ -766,30 +804,224 @@ if (navMobile) {
   var today = start ? start.min : '';
   if (start && end) start.addEventListener('change', function () { end.min = start.value || today; });
 
-  // Apartment Details: a listed NJ room shows its address and price; "New
-  // York or not listed" brings back the typed address fields.
+  // Apartment Details: a listed NJ room shows its address, its rent and
+  // deposit (read-only, from the portal) and the first month; "New York or
+  // not listed" brings back the typed address fields.
   var choice = document.getElementById('apartment-choice');
   if (choice) {
+    var OTHER = '<%= otherChoice %>';
     var typed = document.getElementById('typed-address');
     var summary = document.getElementById('room-summary');
+    var fullMonthUntil = Number(summary.getAttribute('data-full-month-until')) || 3;
     var set = function (id, text) { document.getElementById(id).textContent = text; };
+    var money = function (n) {
+      return '$' + n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+    };
+    // Same rule as the agreement (utils/apartmentDetails.js firstMonthRent):
+    // a move-in after the cut-off day pays total / days in month x days stayed.
+    var firstMonth = function (total, startDate) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDate || '');
+      if (!m || !(total > 0)) return null;
+      var dim = new Date(Date.UTC(+m[1], +m[2], 0)).getUTCDate();
+      var day = +m[3];
+      if (day < 1 || day > dim) return null;
+      if (day <= fullMonthUntil) return { amount: total, prorated: false };
+      var days = dim - day + 1;
+      return { amount: Math.round(total * days / dim * 100) / 100, prorated: true, days: days, dim: dim };
+    };
+    var showFirstMonth = function () {
+      var box = document.getElementById('room-first-month');
+      var opt = choice.options[choice.selectedIndex];
+      var picked = choice.value && choice.value !== OTHER;
+      var fm = picked && start ? firstMonth(Number(opt.getAttribute('data-total')), start.value) : null;
+      box.hidden = !fm;
+      if (fm) {
+        set('room-first-month-text', fm.prorated
+          ? money(fm.amount) + ' (prorated, ' + fm.days + ' of ' + fm.dim + ' days), then ' + opt.getAttribute('data-rent') + ' a month'
+          : opt.getAttribute('data-rent') + ' (full month)');
+      }
+    };
     choice.addEventListener('change', function () {
       var opt = choice.options[choice.selectedIndex];
-      var other = choice.value === '<%= otherChoice %>';
+      var other = choice.value === OTHER;
       typed.hidden = !other;
       typed.querySelectorAll('input').forEach(function (i) { i.disabled = !other; });
       summary.hidden = other || !choice.value;
       if (!other && choice.value) {
-        set('room-summary-address', opt.dataset.address);
-        set('room-summary-rent', opt.dataset.rent + ' a month' + (opt.dataset.breakdown ? ' (' + opt.dataset.breakdown + ')' : ''));
-        set('room-summary-deposit', opt.dataset.deposit);
-        set('room-summary-available', opt.dataset.available);
+        set('room-summary-address', opt.getAttribute('data-address'));
+        set('room-summary-available', opt.getAttribute('data-available'));
+        document.getElementById('room-rent').value = opt.getAttribute('data-rent') + ' a month';
+        set('room-rent-breakdown', opt.getAttribute('data-breakdown') || '');
+        document.getElementById('room-deposit').value = opt.getAttribute('data-deposit');
       }
-      var minStart = (!other && opt.dataset.minStart) || today;
+      var minStart = (!other && opt.getAttribute('data-min-start')) || today;
       start.min = minStart;
       if (start.value && start.value < minStart) start.value = '';
       end.min = start.value || minStart;
+      showFirstMonth();
     });
+    if (start) start.addEventListener('change', showFirstMonth);
+
+    // Searchable picker over the select: type any part of the building,
+    // street, apartment or room. The select stays the real form field (and
+    // is what works without JavaScript).
+    (function () {
+      var picker = document.getElementById('room-picker');
+      var search = document.createElement('input');
+      search.type = 'search';
+      search.id = 'room-search';
+      search.autocomplete = 'off';
+      search.placeholder = 'Search by building, street, apt or room';
+      search.setAttribute('role', 'combobox');
+      search.setAttribute('aria-autocomplete', 'list');
+      search.setAttribute('aria-controls', 'room-list');
+      search.setAttribute('aria-expanded', 'false');
+      var list = document.createElement('ul');
+      list.id = 'room-list';
+      list.className = 'room-list';
+      list.setAttribute('role', 'listbox');
+      list.hidden = true;
+      choice.classList.add('select-under-picker');
+      choice.tabIndex = -1;
+      choice.setAttribute('aria-hidden', 'true');
+      document.getElementById('room-label').setAttribute('for', 'room-search');
+      picker.insertBefore(search, choice);
+      picker.appendChild(list);
+
+      // Words of the building, street and "Apt X, Room Y" (not the price or
+      // date). "apt 12b" and "room 2" pin the apartment and the room; other
+      // words match the start of any word.
+      var tokensOf = function (text) { return text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); };
+      var matches = function (it, query) {
+        var q = query.toLowerCase();
+        var pinned = [['apt', /\b(?:apt|apartment|unit)\s*#?\s*([a-z0-9]+)/], ['room', /\broom\s*#?\s*([a-z0-9]+)/]];
+        for (var k = 0; k < pinned.length; k++) {
+          var m = pinned[k][1].exec(q);
+          if (!m) continue;
+          var at = it.tokens.indexOf(pinned[k][0]);
+          if (at === -1 || !it.tokens[at + 1] || it.tokens[at + 1].indexOf(m[1]) !== 0) return false;
+          q = q.replace(m[0], ' ');
+        }
+        return tokensOf(q).every(function (w) {
+          return it.tokens.some(function (t) { return t.indexOf(w) === 0; });
+        });
+      };
+      var items = [];
+      Array.prototype.forEach.call(choice.children, function (node) {
+        if (node.tagName === 'OPTGROUP') {
+          Array.prototype.forEach.call(node.children, function (o) {
+            items.push({ group: node.label, value: o.value, label: o.textContent, tokens: tokensOf(node.label + ' ' + o.textContent.split('·')[0]) });
+          });
+        } else if (node.value) {
+          items.push({ group: '', value: node.value, label: node.textContent, tokens: [] });
+        }
+      });
+
+      var shown = [];
+      var active = -1;
+      var highlight = function (i) {
+        if (active >= 0 && shown[active]) shown[active].el.setAttribute('aria-selected', 'false');
+        active = i;
+        if (active >= 0 && shown[active]) {
+          shown[active].el.setAttribute('aria-selected', 'true');
+          shown[active].el.scrollIntoView({ block: 'nearest' });
+          search.setAttribute('aria-activedescendant', shown[active].el.id);
+        }
+      };
+      var pick = function (it) {
+        choice.value = it.value;
+        choice.dispatchEvent(new Event('change', { bubbles: true }));
+        search.value = it.group ? it.group + ' · ' + it.label : it.label;
+        search.setCustomValidity('');
+        close();
+      };
+      var render = function () {
+        var query = search.value.trim();
+        list.innerHTML = '';
+        shown = [];
+        active = -1;
+        var lastGroup = null;
+        var hits = 0;
+        items.forEach(function (it) {
+          var isOther = it.value === OTHER;
+          if (!isOther && query && !matches(it, query)) return;
+          if (!isOther) hits++;
+          if (isOther && hits === 0) {
+            var none = document.createElement('li');
+            none.className = 'room-empty';
+            none.textContent = 'No room matches that. Try another word, or pick New York or not listed.';
+            list.appendChild(none);
+          }
+          if (it.group && it.group !== lastGroup) {
+            var head = document.createElement('li');
+            head.className = 'room-group';
+            head.setAttribute('role', 'presentation');
+            head.textContent = it.group;
+            list.appendChild(head);
+            lastGroup = it.group;
+          }
+          var li = document.createElement('li');
+          li.className = 'room-item';
+          li.id = 'room-opt-' + shown.length;
+          li.setAttribute('role', 'option');
+          li.setAttribute('aria-selected', 'false');
+          li.textContent = it.label;
+          li.addEventListener('mousedown', function (e) { e.preventDefault(); pick(it); });
+          list.appendChild(li);
+          shown.push({ it: it, el: li });
+        });
+      };
+      var open = function () { render(); list.hidden = false; search.setAttribute('aria-expanded', 'true'); };
+      var close = function () { list.hidden = true; search.setAttribute('aria-expanded', 'false'); };
+
+      search.addEventListener('focus', function () { search.select(); open(); });
+      search.addEventListener('blur', close);
+      search.addEventListener('input', function () {
+        search.setCustomValidity('');
+        if (choice.value) {
+          choice.value = '';
+          choice.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        open();
+      });
+      search.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (list.hidden) open();
+          highlight(Math.min(active + 1, shown.length - 1));
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          highlight(Math.max(active - 1, 0));
+        } else if (e.key === 'Enter') {
+          if (!list.hidden && shown.length) {
+            e.preventDefault();
+            pick(shown[active >= 0 ? active : 0].it);
+          }
+        } else if (e.key === 'Escape') {
+          close();
+        }
+      });
+      // An unpicked room: point at the search box, not the hidden select.
+      choice.addEventListener('invalid', function (e) {
+        e.preventDefault();
+        search.setCustomValidity('Choose your room from the list.');
+        search.reportValidity();
+      });
+    })();
+  }
+
+  // Emergency contact: a phone number or an email, at least one.
+  var ecPhone = document.getElementById('ec-phone');
+  var ecEmail = document.getElementById('ec-email');
+  if (ecPhone && ecEmail) {
+    var checkContact = function () {
+      ecPhone.setCustomValidity(
+        ecPhone.value.trim() || ecEmail.value.trim() ? '' : 'Give a phone number or an email for your contact.'
+      );
+    };
+    ecPhone.addEventListener('input', checkContact);
+    ecEmail.addEventListener('input', checkContact);
+    checkContact();
   }
 })();
 

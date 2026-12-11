@@ -167,7 +167,8 @@ function roomOptions(rooms, today = todayInNewYork()) {
       rentBreakdown: r.rent_base != null && r.rent_services
         ? `${usd(r.rent_base)} rent + ${usd(r.rent_services)} services`
         : null,
-      deposit: usd(r.rent_total),
+      deposit: usd(r.deposit || r.rent_total),
+      total: r.rent_total,
       availability,
       minStart: earliest
     });
@@ -175,4 +176,31 @@ function roomOptions(rooms, today = todayInNewYork()) {
   return groups;
 }
 
-module.exports = { APARTMENT_FIELDS, OTHER_CHOICE, readApartment, apartmentSummary, roomOptions, todayInNewYork, usd };
+// The first month's rent for a move-in on startDate: the full total up to
+// fullMonthUntilDay, then total / days in the month x days from the move-in
+// through month end, to the cent. Same rule the portal prints on the
+// agreement; the page shows it next to the rent.
+function firstMonthRent(total, startDate, fullMonthUntilDay = 3) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startDate || ''));
+  const rent = Number(total);
+  if (!m || !(rent > 0)) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day < 1 || day > daysInMonth) return null;
+  if (day <= fullMonthUntilDay) return { amount: rent, prorated: false, days: daysInMonth, daysInMonth };
+  const days = daysInMonth - day + 1;
+  return { amount: Math.round((rent * days / daysInMonth) * 100) / 100, prorated: true, days, daysInMonth };
+}
+
+module.exports = {
+  APARTMENT_FIELDS,
+  OTHER_CHOICE,
+  readApartment,
+  apartmentSummary,
+  roomOptions,
+  firstMonthRent,
+  todayInNewYork,
+  usd
+};

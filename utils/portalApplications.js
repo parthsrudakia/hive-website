@@ -143,25 +143,44 @@ function normalizeRoom(r) {
     rent_total: total,
     rent_base: moneyOrNull(rent.base),
     rent_services: moneyOrNull(rent.services),
+    // The portal sends the deposit (one month's rent); older answers didn't.
+    deposit: moneyOrNull(r.deposit) || total,
     available_from: availableFrom
   };
 }
 
 // status 'ok' with the rooms, or 'unavailable' (portal down, not configured,
 // or an answer we can't read) with an empty list. Never throws.
+// A move-in after this day of the month pays a prorated first month (the
+// portal's rule, sent with the room list; 3 until it says otherwise).
+const DEFAULT_FULL_MONTH_UNTIL_DAY = 3;
+
+function readFullMonthUntilDay(data) {
+  const n = Number(data && data.first_month && data.first_month.full_month_until_day);
+  return Number.isInteger(n) && n >= 1 && n <= 28 ? n : DEFAULT_FULL_MONTH_UNTIL_DAY;
+}
+
 async function fetchApplicationRooms(opts = {}) {
   const now = opts.now ? opts.now() : Date.now();
   if (!opts.fresh && roomsCache && now - roomsCache.at < ROOMS_CACHE_MS) {
-    return { status: 'ok', rooms: roomsCache.rooms };
+    return { status: 'ok', rooms: roomsCache.rooms, fullMonthUntilDay: roomsCache.fullMonthUntilDay };
   }
   const r = await callPortal('/api/applications/rooms', { timeoutMs: ROOMS_TIMEOUT_MS, ...opts });
-  if (r.unavailable) return { status: 'unavailable', rooms: [], error: r.error };
+  if (r.unavailable) {
+    return { status: 'unavailable', rooms: [], fullMonthUntilDay: DEFAULT_FULL_MONTH_UNTIL_DAY, error: r.error };
+  }
   if (r.httpStatus !== 200 || !Array.isArray(r.data.rooms)) {
-    return { status: 'unavailable', rooms: [], error: `Portal answered ${r.httpStatus}` };
+    return {
+      status: 'unavailable',
+      rooms: [],
+      fullMonthUntilDay: DEFAULT_FULL_MONTH_UNTIL_DAY,
+      error: `Portal answered ${r.httpStatus}`
+    };
   }
   const rooms = r.data.rooms.map(normalizeRoom).filter(Boolean);
-  roomsCache = { at: now, rooms };
-  return { status: 'ok', rooms };
+  const fullMonthUntilDay = readFullMonthUntilDay(r.data);
+  roomsCache = { at: now, rooms, fullMonthUntilDay };
+  return { status: 'ok', rooms, fullMonthUntilDay };
 }
 
 function clearRoomsCache() {

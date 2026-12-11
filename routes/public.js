@@ -838,6 +838,7 @@ function applyNowLocals(res, view, extra = {}) {
     // address fields only (the portal couldn't be reached).
     roomGroups: [],
     otherChoice: OTHER_CHOICE,
+    fullMonthUntilDay: 3,
     today: todayInNewYork(),
     paymentsEnabled: !!stripe && !!res.app.locals.stripePublishableKey
   }, extra);
@@ -846,9 +847,9 @@ function applyNowLocals(res, view, extra = {}) {
 router.get('/apply-now', async (req, res) => {
   if (!hasApplyAccess(req)) return res.render('public/apply-now', applyNowLocals(res, 'login'));
   // The dropdown lists the NJ rooms the portal can send an agreement for.
-  const { rooms, status, error } = await fetchApplicationRooms();
+  const { rooms, status, error, fullMonthUntilDay } = await fetchApplicationRooms();
   if (status !== 'ok') console.warn(`[apply-now] Room list unavailable, showing typed address fields: ${error}`);
-  res.render('public/apply-now', applyNowLocals(res, 'form', { roomGroups: roomOptions(rooms) }));
+  res.render('public/apply-now', applyNowLocals(res, 'form', { roomGroups: roomOptions(rooms), fullMonthUntilDay }));
 });
 
 router.post('/apply-now/login', applyLoginLimiter, (req, res) => {
@@ -999,8 +1000,12 @@ router.post('/apply-now/session', applyNowLimiter, requireApplyAccess, handleIdU
 
     // All fields are mandatory.
     if (!first_name || !last_name || !email || !phone || !birthdate || !ssn_last4 || !social_profile ||
-        !ec_name || !ec_phone || !ec_email || !ec_relationship) {
+        !ec_name || !ec_relationship) {
       return res.status(400).json({ error: 'Please fill in all required fields.' });
+    }
+    // The emergency contact needs a phone number or an email, at least one.
+    if (!ec_phone && !ec_email) {
+      return res.status(400).json({ error: 'Please give your emergency contact\'s phone number or email (at least one).' });
     }
     const fieldError = firstError([
       [isName(first_name), 'Please enter a valid first name (letters only, at least 2 characters).'],
@@ -1011,8 +1016,8 @@ router.post('/apply-now/session', applyNowLimiter, requireApplyAccess, handleIdU
       [isSsnLast4(ssn_last4), 'Please enter the last 4 digits of your SSN (numbers only).'],
       [isSocialProfile(social_profile), 'Please enter a LinkedIn or public Instagram profile link (e.g. linkedin.com/in/you).'],
       [isName(ec_name), 'Please enter a valid emergency contact name (letters only).'],
-      [isPhone(ec_phone), 'Please enter a valid emergency contact phone number.'],
-      [isEmail(ec_email), 'Please provide a valid emergency contact email.'],
+      [!ec_phone || isPhone(ec_phone), 'Please enter a valid emergency contact phone number.'],
+      [!ec_email || isEmail(ec_email), 'Please provide a valid emergency contact email.'],
       [isText(ec_relationship, 2, 50), 'Please enter the emergency contact relationship (2–50 characters).']
     ]);
     if (fieldError) return res.status(400).json({ error: fieldError });

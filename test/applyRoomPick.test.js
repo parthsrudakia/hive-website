@@ -58,7 +58,10 @@ globalThis.fetch = async (url, init) => {
   if (!portalUp) throw new TypeError('fetch failed');
   if (String(url).endsWith('/api/applications/rooms')) {
     assert.equal(init.headers.Authorization, 'Bearer test-key');
-    return { status: 200, json: async () => ({ as_of: TODAY, rooms: portalRooms }) };
+    return {
+      status: 200,
+      json: async () => ({ as_of: TODAY, first_month: { full_month_until_day: 3 }, rooms: portalRooms })
+    };
   }
   throw new Error('unexpected portal call: ' + url);
 };
@@ -94,7 +97,7 @@ const realMailer = require('../utils/mailer');
 stub('../utils/mailer', { ...realMailer, sendMail: async () => {} });
 stub('stripe', () => ({ checkout: { sessions: { create: async () => ({ id: 'cs_test_9', client_secret: 'cs_secret_9' }) } } }));
 
-const { readApartment, roomOptions, apartmentSummary } = require('../utils/apartmentDetails');
+const { readApartment, roomOptions, apartmentSummary, firstMonthRent } = require('../utils/apartmentDetails');
 const { fetchApplicationRooms, clearRoomsCache, completeApplication } = require('../utils/portalApplications');
 const app = require('../server');
 
@@ -171,6 +174,7 @@ test('the dropdown groups rooms by building with price and move-in date', () => 
     rent: '$1,825',
     rentBreakdown: '$1,700 rent + $125 services',
     deposit: '$1,825',
+    total: 1825,
     availability: 'Available now',
     minStart: TODAY
   });
@@ -334,4 +338,60 @@ test('a picked room is not accepted blind when the portal is down', async () => 
     portalUp = true;
     clearRoomsCache();
   }
+});
+
+test('the first month is prorated after the 3rd, like the agreement', () => {
+  assert.deepEqual(firstMonthRent(1825, '2027-01-01'), { amount: 1825, prorated: false, days: 31, daysInMonth: 31 });
+  assert.equal(firstMonthRent(1825, '2027-01-03').prorated, false);
+  assert.deepEqual(firstMonthRent(1825, '2027-01-04'), { amount: 1648.39, prorated: true, days: 28, daysInMonth: 31 });
+  assert.equal(firstMonthRent(1825, '2026-12-15').amount, 1000.81);
+  assert.equal(firstMonthRent(1825, '2027-02-15').amount, 912.5);
+  assert.equal(firstMonthRent(1825, '2027-02-30'), null);
+  assert.equal(firstMonthRent(null, '2027-01-04'), null);
+  // The portal can move the cut-off day.
+  assert.equal(firstMonthRent(1825, '2027-01-04', 5).prorated, false);
+});
+
+test('the room list carries the deposit and the first-month rule from the portal', async () => {
+  clearRoomsCache();
+  const list = await fetchApplicationRooms({ fresh: true });
+  assert.equal(list.fullMonthUntilDay, 3);
+  assert.equal(list.rooms[0].deposit, 1825);
+  clearRoomsCache();
+});
+
+test('the form shows rent and deposit read-only, the first month, and a searchable picker', async () => {
+  clearRoomsCache();
+  const html = await formPage();
+  assert.match(html, new RegExp(`<option value="${ROOM_NOW}"[^>]*data-total="1825"`));
+  assert.match(html, /data-full-month-until="3"/);
+  assert.match(html, /<input type="text" id="room-rent" readonly/);
+  assert.match(html, /<input type="text" id="room-deposit" readonly/);
+  assert.match(html, /id="room-first-month"/);
+  assert.match(html, /Search by building, street, apt or room/);
+  // Emergency contact: phone or email, not both required.
+  assert.match(html, /name="emergency_contact_phone" id="ec-phone"(?![^>]*required)[^>]*>/);
+  assert.match(html, /name="emergency_contact_email" id="ec-email"(?![^>]*required)[^>]*>/);
+});
+
+test('the emergency contact needs a phone number or an email, at least one', async () => {
+  const picked = { apartment_choice: ROOM_LATER, apartment_start: '2099-02-01', apartment_end: '2099-08-01' };
+  const without = (field) => {
+    const fd = form(picked);
+    fd.delete(field);
+    return fd;
+  };
+  assert.equal((await submit(without('emergency_contact_email'))).status, 200);
+  assert.equal((await submit(without('emergency_contact_phone'))).status, 200);
+
+  const neither = form(picked);
+  neither.delete('emergency_contact_phone');
+  neither.delete('emergency_contact_email');
+  const r = await submit(neither);
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /phone number or email/);
+
+  const badPhone = form(picked);
+  badPhone.set('emergency_contact_phone', '12');
+  assert.equal((await submit(badPhone)).status, 400);
 });
