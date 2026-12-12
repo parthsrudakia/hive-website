@@ -7,7 +7,7 @@ const { sendMail, confirmationHtml, PAID_APP_NOTIFY_EMAILS } = require('./mailer
 const { completeApplication } = require('./portalApplications');
 const { SITE_URL } = require('./seo');
 const { groupIncomeDocs, INCOME_DOC_TYPES } = require('./incomeDocs');
-const { apartmentSummary } = require('./apartmentDetails');
+const { apartmentSummary, usd } = require('./apartmentDetails');
 
 const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -23,10 +23,11 @@ async function finalizePaidApplication(session) {
             paid_at = NOW(),
             stripe_payment_intent = $1,
             amount_cents = COALESCE($3, amount_cents),
-            -- Invite applications queue the portal agreement (see below).
-            agreement_status = CASE WHEN invite_token IS NOT NULL THEN 'pending' ELSE agreement_status END
+            -- Invite applications and picked NJ rooms queue the portal agreement (see below).
+            agreement_status = CASE WHEN invite_token IS NOT NULL OR portal_room_id IS NOT NULL
+                                    THEN 'pending' ELSE agreement_status END
       WHERE stripe_session_id = $2 AND payment_status <> 'paid'
-      RETURNING id, full_name, email, phone, answers, identity_status`,
+      RETURNING id, full_name, email, phone, answers, identity_status, portal_room_id`,
     [
       session.payment_intent || null,
       session.id,
@@ -38,6 +39,8 @@ async function finalizePaidApplication(session) {
   if (rows.length === 0) return null;
 
   const app = rows[0];
+  // A picked NJ room: the portal sends the agreement on its own.
+  const automatic = !!app.portal_room_id;
   const feeCents = (session.currency === 'usd' && session.amount_total)
     ? session.amount_total
     : parseInt(process.env.APPLICATION_FEE_CENTS || '2000', 10);
@@ -45,6 +48,7 @@ async function finalizePaidApplication(session) {
   // Notify the master inbox (best-effort — the row is already finalized).
   try {
     const a = app.answers || {};
+    const ap = a.apartment || null;
     const row = (label, value) => `<tr><td style="padding:10px;border-bottom:1px solid #eee;font-weight:bold;width:200px;">${label}</td><td style="padding:10px;border-bottom:1px solid #eee;">${value || 'Not provided'}</td></tr>`;
     // Permanent links to the applicant's photo IDs. They point at the admin
     // route (login required), which mints a fresh signed URL on every click,
@@ -69,9 +73,12 @@ async function finalizePaidApplication(session) {
           ${row('Last Name', a.last_name)}
           ${row('Email', app.email)}
           ${row('Phone', app.phone)}
-          ${row('Apartment', a.apartment ? escapeHtml(apartmentSummary(a.apartment)) : null)}
-          ${row('Start Date', a.apartment ? escapeHtml(a.apartment.start_date) : null)}
-          ${row('End Date', a.apartment ? escapeHtml(a.apartment.end_date) : null)}
+          ${row('Apartment', ap ? escapeHtml(apartmentSummary(ap)) : null)}
+          ${row('Move-in Date', ap ? escapeHtml(ap.start_date) : null)}
+          ${row('Expected Move-out Date', ap ? escapeHtml(ap.end_date) : null)}
+          ${row('Agreement', automatic
+            ? `Goes out automatically from the portal: ${escapeHtml(usd(ap.rent_total))}/month, ${escapeHtml(usd(ap.rent_total))} deposit`
+            : 'Send it from the portal as usual')}
           ${row('Birthdate', a.birthdate)}
           ${row('SSN (last 4)', a.ssn_last4 ? `***-**-${a.ssn_last4}` : null)}
           ${row('LinkedIn / Instagram', a.social_profile ? `<a href="${a.social_profile.startsWith('http') ? a.social_profile : 'https://' + a.social_profile}" style="color:#d4920b;">${a.social_profile}</a>` : null)}
@@ -96,6 +103,7 @@ async function finalizePaidApplication(session) {
       subject: 'We received your Hive application',
       html: confirmationHtml(`Thanks for applying, ${app.full_name}!`, [
         `We have received your application and your $${(feeCents / 100).toFixed(2)} application fee.`,
+        ...(automatic ? ['Your sublease agreement will arrive in a separate email shortly, ready to sign online.'] : []),
         'One step remains: a quick identity verification, handled securely by Stripe Identity. Use the "Verify My Identity" button on the confirmation page (you\'ll need your government ID and a device with a camera).',
         'After that, our team will review your application and reach out with next steps.',
         'In the meantime, feel free to browse our latest listings at <a href="https://hiveny.com/properties" style="color: #d4920b;">hiveny.com/properties</a>.'
@@ -109,8 +117,9 @@ async function finalizePaidApplication(session) {
 }
 
 // ---------------------------------------------------------------------------
-// Agreement for invite applications. Once the fee is paid, the portal is told
-// about the applicant (utils/portalApplications.js) and sends the agreement.
+// Agreement for invite applications and NJ rooms picked on the form. Once the
+// fee is paid, the portal is told about the applicant
+// (utils/portalApplications.js) and sends the agreement.
 // agreement_status: 'pending' (queued or retrying), 'sending' (claimed by one
 // run), 'sent', or 'failed' (the portal refused; shown in admin). Runs after
 // every finalize, from the daily cron and from the admin Retry button.
@@ -122,10 +131,11 @@ const FAILURE_REASONS = {
   expired: 'Invite expired: send the agreement from the portal by hand.',
   cancelled: 'Invite was cancelled in the portal.',
   used: 'Invite was already used by another application.',
-  not_found: 'Invite not found in the portal.',
+  not_found: 'Invite or room not found in the portal.',
   invalid_dates: 'Portal rejected the lease dates',
   invalid_request: 'Portal rejected the request',
-  missing_data: 'Application has no invite or lease dates.'
+  room_unavailable: 'Room no longer qualifies for an automatic agreement',
+  missing_data: 'Application has no invite, room or lease dates.'
 };
 
 function failureReason(result) {
@@ -143,7 +153,7 @@ async function claimAgreement(id) {
         AND payment_status = 'paid'
         AND (agreement_status = 'pending'
              OR (agreement_status = 'sending' AND agreement_claimed_at < NOW() - ${STALE_CLAIM}))
-      RETURNING id, full_name, email, phone, invite_token,
+      RETURNING id, full_name, email, phone, invite_token, portal_room_id,
                 to_char(lease_start, 'YYYY-MM-DD') AS lease_start,
                 to_char(lease_end, 'YYYY-MM-DD') AS lease_end`,
     [id]
@@ -152,12 +162,13 @@ async function claimAgreement(id) {
 }
 
 async function sendOneAgreement(app) {
-  if (!app.invite_token || !app.lease_start || !app.lease_end) {
+  if ((!app.invite_token && !app.portal_room_id) || !app.lease_start || !app.lease_end) {
     return { outcome: 'failed', status: 'missing_data', error: null };
   }
   try {
     return await completeApplication({
-      token: app.invite_token,
+      // An invite fixes the terms; otherwise the portal takes them from the room.
+      ...(app.invite_token ? { token: app.invite_token } : { room_id: app.portal_room_id }),
       full_name: app.full_name,
       email: app.email,
       phone: app.phone,
@@ -192,6 +203,23 @@ async function recordAgreementResult(id, result) {
   );
 }
 
+// The portal refused to send (room taken, bad dates...): tell the team, so the
+// applicant isn't left waiting. Best-effort.
+async function notifyAgreementFailed(app, result) {
+  try {
+    await sendMail({
+      to: PAID_APP_NOTIFY_EMAILS,
+      replyTo: app.email,
+      subject: `Agreement not sent automatically: ${app.full_name}`,
+      html: `<p>The agreement for <strong>${escapeHtml(app.full_name)}</strong> (${escapeHtml(app.email)}) couldn't go out automatically.</p>
+        <p>Reason: ${escapeHtml(failureReason(result))}</p>
+        <p>Please send it from the portal's Agreements page. Application #${app.id} is in the admin Paid Applications tab.</p>`
+    });
+  } catch (mailErr) {
+    console.error('[mail] Agreement failure notice failed:', mailErr.message);
+  }
+}
+
 // Sends the agreement for up to `limit` queued applications. onlyId limits
 // the run to one application (admin Retry); preferSessionId puts the
 // application just paid first. No new portal call starts once budgetMs has
@@ -218,6 +246,7 @@ async function processPendingAgreements({ onlyId = null, preferSessionId = null,
       const result = await sendOneAgreement(app);
       await recordAgreementResult(id, result);
       summary[result.outcome]++;
+      if (result.outcome === 'failed') await notifyAgreementFailed(app, result);
       if (result.outcome !== 'sent') {
         console.warn(`[agreements] Application #${id}: ${result.outcome} (${result.status}) ${result.error || ''}`.trim());
       }

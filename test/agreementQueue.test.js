@@ -23,8 +23,8 @@ const fakePool = {
       if (!r) return { rows: [] };
       r.payment_status = 'paid';
       r.paid_at = new Date();
-      if (r.invite_token) r.agreement_status = 'pending';
-      return { rows: [{ id: r.id, full_name: r.full_name, email: r.email, phone: r.phone, answers: {}, identity_status: 'not_started' }] };
+      if (r.invite_token || r.portal_room_id) r.agreement_status = 'pending';
+      return { rows: [{ id: r.id, full_name: r.full_name, email: r.email, phone: r.phone, answers: r.answers || {}, identity_status: 'not_started', portal_room_id: r.portal_room_id || null }] };
     }
     if (/^\s*SELECT id FROM tenant_applications/.test(sql)) {
       const [onlyId, preferSession, limit] = params;
@@ -40,7 +40,7 @@ const fakePool = {
       if (!r || !claimable(r)) return { rows: [] };
       r.agreement_status = 'sending';
       r.agreement_claimed_at = Date.now();
-      return { rows: [{ id: r.id, full_name: r.full_name, email: r.email, phone: r.phone, invite_token: r.invite_token, lease_start: r.lease_start, lease_end: r.lease_end }] };
+      return { rows: [{ id: r.id, full_name: r.full_name, email: r.email, phone: r.phone, invite_token: r.invite_token, portal_room_id: r.portal_room_id || null, lease_start: r.lease_start, lease_end: r.lease_end }] };
     }
     if (/SET agreement_status = 'sent'/.test(sql)) {
       const r = rows.find(x => x.id === params[0]);
@@ -253,10 +253,71 @@ test('the application just paid goes first, and onlyId limits the run', async ()
   assert.equal(rows[0].agreement_status, 'pending');
 });
 
-test('an application missing its invite or dates fails without calling the portal', async () => {
+test('an application missing its invite, room or dates fails without calling the portal', async () => {
   rows = [application({ lease_end: null })];
   await processPendingAgreements();
   assert.equal(rows[0].agreement_status, 'failed');
-  assert.equal(rows[0].agreement_error, 'Application has no invite or lease dates.');
+  assert.equal(rows[0].agreement_error, 'Application has no invite, room or lease dates.');
   assert.equal(portalCalls.length, 0);
+});
+
+// --- NJ rooms picked on the form (no invite) ----------------------------------
+const NJ_ROOM = '33333333-3333-4333-8333-000000000001';
+const pickedRoom = (overrides = {}) => application({
+  invite_token: null,
+  portal_room_id: NJ_ROOM,
+  answers: { apartment: { portal_room_id: NJ_ROOM, room: '1', full_address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306', rent_total: 1825, start_date: '2026-12-01', end_date: '2027-05-31' } },
+  ...overrides
+});
+
+test('a picked NJ room queues the agreement and sends the room, not a token', async () => {
+  rows = [pickedRoom({ payment_status: 'pending', agreement_status: null })];
+  await finalizePaidApplication({ id: 'cs_41', payment_status: 'paid', currency: 'usd', amount_total: 2000 });
+  await sendAgreementsAfterPayment({ id: 'cs_41' });
+  assert.equal(portalCalls.length, 1);
+  assert.deepEqual(portalCalls[0].body, {
+    room_id: NJ_ROOM,
+    full_name: 'Dana Smith',
+    email: 'dana@example.com',
+    phone: '555-123-4567',
+    start_date: '2026-12-01',
+    end_date: '2027-05-31',
+    website_application_id: '41'
+  });
+  assert.equal(rows[0].agreement_status, 'sent');
+});
+
+test('the team email says the agreement goes out automatically, and the applicant is told to expect it', async () => {
+  rows = [pickedRoom({ payment_status: 'pending', agreement_status: null })];
+  await finalizePaidApplication({ id: 'cs_41', payment_status: 'paid', currency: 'usd', amount_total: 2000 });
+  const team = sentMail.find((m) => /New PAID Hive Application/.test(m.subject));
+  assert.match(team.html, /Goes out automatically from the portal: \$1,825\/month, \$1,825 deposit/);
+  assert.match(team.html, /Room 1, 2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306/);
+  const applicant = sentMail.find((m) => m.to === 'dana@example.com');
+  assert.ok(applicant, 'applicant confirmation sent');
+
+  sentMail.length = 0;
+  rows = [application({ id: 2, stripe_session_id: 'cs_2', invite_token: null, payment_status: 'pending', agreement_status: null })];
+  await finalizePaidApplication({ id: 'cs_2', payment_status: 'paid', currency: 'usd', amount_total: 2000 });
+  assert.match(sentMail.find((m) => /New PAID/.test(m.subject)).html, /Send it from the portal as usual/);
+});
+
+test('when the portal refuses a picked room, the team is told to send it by hand', async () => {
+  rows = [pickedRoom()];
+  portalReply = () => ({ status: 400, body: { ok: false, status: 'room_unavailable', error: 'That room is no longer available.' } });
+  await processPendingAgreements();
+  assert.equal(rows[0].agreement_status, 'failed');
+  assert.equal(rows[0].agreement_error, 'Room no longer qualifies for an automatic agreement: That room is no longer available.');
+  const notice = sentMail.find((m) => /Agreement not sent automatically/.test(m.subject));
+  assert.ok(notice, 'team notified');
+  assert.match(notice.html, /Dana Smith/);
+  assert.match(notice.html, /send it from the portal/i);
+
+  // A temporary failure stays pending and emails nobody.
+  sentMail.length = 0;
+  rows = [pickedRoom()];
+  portalReply = () => ({ throws: true });
+  await processPendingAgreements();
+  assert.equal(rows[0].agreement_status, 'pending');
+  assert.equal(sentMail.length, 0);
 });
