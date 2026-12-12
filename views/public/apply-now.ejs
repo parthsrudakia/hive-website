@@ -222,7 +222,7 @@ body {
   position: absolute; left: 0; bottom: 0; width: 100%; height: 1px; opacity: 0; pointer-events: none;
 }
 .room-terms { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.room-terms input[readonly] { background: var(--cream); color: var(--ink); cursor: default; }
+.room-terms input[readonly], .room-unit input[readonly] { background: var(--cream); color: var(--ink); cursor: default; }
 @media (max-width: 560px) { .room-terms { grid-template-columns: 1fr; } }
 .gate-alt {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px;
@@ -553,7 +553,7 @@ body {
               <% roomGroups.forEach(function (g) { %>
               <optgroup label="<%= g.label %>">
                 <% g.options.forEach(function (o) { %>
-                <option value="<%= o.value %>" data-address="<%= o.address %>" data-rent="<%= o.rent %>" data-total="<%= o.total %>" data-breakdown="<%= o.rentBreakdown || '' %>" data-deposit="<%= o.deposit %>" data-available="<%= o.availability %>" data-min-start="<%= o.minStart %>"><%= o.label %></option>
+                <option value="<%= o.value %>" data-unit="<%= o.unit %>" data-apt="<%= o.apt %>" data-room-type="<%= o.roomType %>" data-rent="<%= o.rent %>" data-total="<%= o.total %>" data-breakdown="<%= o.rentBreakdown || '' %>" data-deposit="<%= o.deposit %>" data-min-start="<%= o.minStart %>"><%= o.label %></option>
                 <% }) %>
               </optgroup>
               <% }) %>
@@ -561,8 +561,20 @@ body {
             </select>
           </div>
           <div class="room-summary" id="room-summary" hidden data-full-month-until="<%= fullMonthUntilDay %>">
-            <div><span class="room-summary-label">Address</span><span id="room-summary-address"></span></div>
-            <div><span class="room-summary-label">Available</span><span id="room-summary-available"></span></div>
+            <div class="form-group room-unit">
+              <label for="room-unit">Unit</label>
+              <input type="text" id="room-unit" readonly tabindex="-1">
+            </div>
+            <div class="room-terms">
+              <div class="form-group">
+                <label for="room-apt">Apt #</label>
+                <input type="text" id="room-apt" readonly tabindex="-1">
+              </div>
+              <div class="form-group">
+                <label for="room-type">Room Type</label>
+                <input type="text" id="room-type" readonly tabindex="-1">
+              </div>
+            </div>
             <div class="room-terms">
               <div class="form-group">
                 <label for="room-rent">Monthly Rent</label>
@@ -605,12 +617,13 @@ body {
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label>Start Date <span class="required">*</span></label>
+              <label for="apartment-start">Move-in Date <span class="required">*</span></label>
               <input type="date" name="apartment_start" id="apartment-start" min="<%= today %>" required>
             </div>
             <div class="form-group">
-              <label>End Date <span class="required">*</span></label>
+              <label for="apartment-end">Expected Move-out Date <span class="required">*</span></label>
               <input type="date" name="apartment_end" id="apartment-end" min="<%= today %>" required>
+              <span class="field-hint">30-day notice will be required.</span>
             </div>
           </div>
         </section>
@@ -848,8 +861,9 @@ if (navMobile) {
       typed.querySelectorAll('input').forEach(function (i) { i.disabled = !other; });
       summary.hidden = other || !choice.value;
       if (!other && choice.value) {
-        set('room-summary-address', opt.getAttribute('data-address'));
-        set('room-summary-available', opt.getAttribute('data-available'));
+        document.getElementById('room-unit').value = opt.getAttribute('data-unit');
+        document.getElementById('room-apt').value = opt.getAttribute('data-apt');
+        document.getElementById('room-type').value = opt.getAttribute('data-room-type');
         document.getElementById('room-rent').value = opt.getAttribute('data-rent') + ' a month';
         set('room-rent-breakdown', opt.getAttribute('data-breakdown') || '');
         document.getElementById('room-deposit').value = opt.getAttribute('data-deposit');
@@ -888,9 +902,9 @@ if (navMobile) {
       picker.insertBefore(search, choice);
       picker.appendChild(list);
 
-      // Words of the building, street and "Apt X, Room Y" (not the price or
-      // date). "apt 12b" and "room 2" pin the apartment and the room; other
-      // words match the start of any word.
+      // Words of the building, street and "Apt X, Room Y". "apt 12b" and
+      // "room 2" pin the apartment and the room; other words match the start
+      // of any word.
       var tokensOf = function (text) { return text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); };
       var matches = function (it, query) {
         var q = query.toLowerCase();
@@ -910,7 +924,7 @@ if (navMobile) {
       Array.prototype.forEach.call(choice.children, function (node) {
         if (node.tagName === 'OPTGROUP') {
           Array.prototype.forEach.call(node.children, function (o) {
-            items.push({ group: node.label, value: o.value, label: o.textContent, tokens: tokensOf(node.label + ' ' + o.textContent.split('·')[0]) });
+            items.push({ group: node.label, value: o.value, label: o.textContent, tokens: tokensOf(node.label + ' ' + o.textContent) });
           });
         } else if (node.value) {
           items.push({ group: '', value: node.value, label: node.textContent, tokens: [] });

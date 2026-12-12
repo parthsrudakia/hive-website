@@ -55,9 +55,9 @@ function readDates(src) {
   const end_date = String(src.apartment_end || '').trim().slice(0, 10);
   if (!start_date || !end_date) return { error: 'Please fill in all the apartment details.' };
   if (!isRealDate(start_date) || !isRealDate(end_date)) {
-    return { error: 'Please enter valid start and end dates.' };
+    return { error: 'Please enter a valid move-in date and expected move-out date.' };
   }
-  if (end_date <= start_date) return { error: 'The end date must be after the start date.' };
+  if (end_date <= start_date) return { error: 'The expected move-out date must be after the move-in date.' };
   return { start_date, end_date };
 }
 
@@ -91,8 +91,8 @@ function readApartment(body, { rooms = [], today = todayInNewYork() } = {}) {
     if (dates.start_date < earliest) {
       return {
         error: earliest === today
-          ? 'The start date must be today or later.'
-          : `This room is available from ${longDate(earliest)}, so please pick a start date on or after that.`
+          ? 'The move-in date must be today or later.'
+          : `This room is available from ${longDate(earliest)}, so please pick a move-in date on or after that.`
       };
     }
     return {
@@ -141,8 +141,26 @@ function usd(n) {
   return `$${v.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
+// "Room 2" and "2" both read as "2" (Inventory shows the room the same way).
+function roomType(room) {
+  return String(room || '').replace(/^room\s+/i, '').trim();
+}
+
+// The building part of a room's address, without the apartment:
+// "Singh Tower, 2 Journal Sq Plaza, Jersey City, NJ 07306".
+function unitAddress(r) {
+  const parts = String(r.address || r.street || '')
+    .split(',')
+    .map((p) => p.replace(/\s+(?:apt|apartment|unit)\.?\s*#?\s*[a-z0-9-]+$/i, '').trim())
+    .filter((p) => p && !/^(?:apt|apartment|unit|suite|ste)\.?\s*#?\s*[a-z0-9-]+$/i.test(p) && !/^#\s*[a-z0-9-]+$/i.test(p));
+  const building = r.building ? String(r.building).trim() : '';
+  if (building && !parts.some((p) => p.toLowerCase() === building.toLowerCase())) parts.unshift(building);
+  return parts.join(', ');
+}
+
 // Dropdown entries for the form, grouped by building. Each option carries
-// what the page shows once it's picked.
+// what the page shows once it's picked: the unit, apartment and room, the
+// rent and the deposit. The list itself shows only the apartment and room.
 function roomOptions(rooms, today = todayInNewYork()) {
   const groups = [];
   const byKey = new Map();
@@ -157,20 +175,22 @@ function roomOptions(rooms, today = todayInNewYork()) {
       byKey.set(label, group);
       groups.push(group);
     }
-    const earliest = earliestStart(r, today);
-    const availability = earliest === today ? 'Available now' : `Available ${longDate(earliest)}`;
+    const type = roomType(r.room);
     group.options.push({
       value: r.room_id,
-      label: `Apt ${r.unit}, Room ${r.room} · ${usd(r.rent_total)}/month · ${availability}`,
-      address: `Room ${r.room}, ${r.address}`,
+      label: `Apt ${r.unit}, Room ${type}`,
+      unit: unitAddress(r),
+      apt: r.unit,
+      roomType: type,
       rent: usd(r.rent_total),
       rentBreakdown: r.rent_base != null && r.rent_services
         ? `${usd(r.rent_base)} rent + ${usd(r.rent_services)} services`
         : null,
       deposit: usd(r.deposit || r.rent_total),
       total: r.rent_total,
-      availability,
-      minStart: earliest
+      // A room that frees up later can't be moved into before then: the
+      // move-in date picker starts here and the server checks it too.
+      minStart: earliestStart(r, today)
     });
   }
   return groups;

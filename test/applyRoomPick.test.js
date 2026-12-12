@@ -132,9 +132,9 @@ test('a picked room takes its address and rent from the portal, not the form', (
 test('a picked room is checked: still listed, real dates, not before it is free', () => {
   const read = (body) => readApartment(body, { rooms: rooms(), today: TODAY }).error;
   assert.match(read({ apartment_choice: '33333333-3333-4333-8333-00000000dead', ...dates }), /no longer available/);
-  assert.equal(read({ apartment_choice: ROOM_NOW, apartment_start: '2026-12-01', apartment_end: '2027-01-01' }), 'The start date must be today or later.');
-  assert.equal(read({ apartment_choice: ROOM_NOW, apartment_start: '2027-01-01', apartment_end: '2027-01-01' }), 'The end date must be after the start date.');
-  assert.equal(read({ apartment_choice: ROOM_LATER, ...dates }), 'This room is available from Jan 15, 2099, so please pick a start date on or after that.');
+  assert.equal(read({ apartment_choice: ROOM_NOW, apartment_start: '2026-12-01', apartment_end: '2027-01-01' }), 'The move-in date must be today or later.');
+  assert.equal(read({ apartment_choice: ROOM_NOW, apartment_start: '2027-01-01', apartment_end: '2027-01-01' }), 'The expected move-out date must be after the move-in date.');
+  assert.equal(read({ apartment_choice: ROOM_LATER, ...dates }), 'This room is available from Jan 15, 2099, so please pick a move-in date on or after that.');
   assert.equal(read({ apartment_choice: ROOM_LATER, apartment_start: '2099-01-15', apartment_end: '2099-07-14' }), undefined);
   assert.equal(read({ ...dates }), 'Please choose your room in Apartment Details.');
 });
@@ -157,28 +157,41 @@ test('"New York or not listed" needs the typed address, as before', () => {
   assert.equal(readApartment(noChoice, { rooms: [], today: TODAY }).apartment.address, '123 E 54th St');
 });
 
-test('the dropdown groups rooms by building with price and move-in date', () => {
+test('the dropdown groups rooms by building and lists only the apartment and room', () => {
   // Same building, street stored with and without the city: one group.
   const withCity = { ...rooms()[0], room_id: '33333333-3333-4333-8333-000000000004', room: '3', street: '2 Journal Sq Plaza, Jersey City, NJ 07306' };
   assert.equal(roomOptions([...rooms(), withCity], TODAY)[0].options.length, 3);
   const groups = roomOptions(rooms(), TODAY);
   assert.deepEqual(groups.map((g) => g.label), ['Singh Tower, 2 Journal Sq Plaza', '505 Summit Ave']);
   assert.deepEqual(groups[0].options.map((o) => o.label), [
-    'Apt 1504, Room 1 · $1,825/month · Available now',
-    'Apt 1504, Room 2 · $1,775/month · Available Jan 15, 2099'
+    'Apt 1504, Room 1',
+    'Apt 1504, Room 2'
   ]);
   assert.deepEqual(groups[0].options[0], {
     value: ROOM_NOW,
-    label: 'Apt 1504, Room 1 · $1,825/month · Available now',
-    address: 'Room 1, 2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306',
+    label: 'Apt 1504, Room 1',
+    unit: 'Singh Tower, 2 Journal Sq Plaza, Jersey City, NJ 07306',
+    apt: '1504',
+    roomType: '1',
     rent: '$1,825',
     rentBreakdown: '$1,700 rent + $125 services',
     deposit: '$1,825',
     total: 1825,
-    availability: 'Available now',
     minStart: TODAY
   });
+  // No price or date in the list; a later room still can't be moved into early.
   assert.equal(groups[0].options[1].minStart, '2099-01-15');
+  assert.equal(groups[1].options[0].unit, '505 Summit Ave, Jersey City, NJ');
+});
+
+test('the unit drops the apartment from the address however it is written', () => {
+  const unit = (address, extra = {}) => roomOptions([{ ...rooms()[2], address, ...extra }], TODAY)[0].options[0].unit;
+  assert.equal(unit('505 Summit Ave Apt 4B, Jersey City, NJ'), '505 Summit Ave, Jersey City, NJ');
+  assert.equal(unit('505 Summit Ave, Unit 4B, Jersey City, NJ 07306'), '505 Summit Ave, Jersey City, NJ 07306');
+  assert.equal(unit('505 Summit Ave, #4B, Jersey City, NJ'), '505 Summit Ave, Jersey City, NJ');
+  assert.equal(unit('Summit House, 505 Summit Ave, Jersey City', { building: 'Summit House' }), 'Summit House, 505 Summit Ave, Jersey City');
+  // "Room 2" and "2" both show as 2, like Inventory.
+  assert.equal(roomOptions([{ ...rooms()[2], room: 'Room 2' }], TODAY)[0].options[0].roomType, '2');
 });
 
 test('the room list keeps only complete rooms, is cached, and says when the portal is down', async () => {
@@ -269,7 +282,14 @@ test('the form offers the NJ rooms and hides the typed address until "New York o
   assert.match(html, /<select name="apartment_choice" id="apartment-choice" required>/);
   assert.match(html, /<optgroup label="Singh Tower, 2 Journal Sq Plaza">/);
   assert.match(html, new RegExp(`<option value="${ROOM_NOW}"[^>]*data-rent="\\$1,825"[^>]*data-deposit="\\$1,825"`));
-  assert.match(html, /Apt 1504, Room 1 · \$1,825\/month · Available now<\/option>/);
+  assert.match(html, new RegExp(`<option value="${ROOM_NOW}" data-unit="Singh Tower, 2 Journal Sq Plaza, Jersey City, NJ 07306" data-apt="1504" data-room-type="1"`));
+  assert.match(html, />Apt 1504, Room 1<\/option>/);
+  assert.doesNotMatch(html, /Available now|\/month ·/);
+  assert.match(html, /<label for="room-unit">Unit<\/label>/);
+  assert.match(html, /<label for="room-apt">Apt #<\/label>/);
+  assert.match(html, /<label for="room-type">Room Type<\/label>/);
+  assert.match(html, /<label for="apartment-start">Move-in Date <span class="required">\*<\/span><\/label>/);
+  assert.match(html, /<label for="apartment-end">Expected Move-out Date <span class="required">\*<\/span><\/label>\s*<input type="date" name="apartment_end"[^>]*>\s*<span class="field-hint">30-day notice will be required\.<\/span>/);
   assert.match(html, /<option value="other">New York or not listed<\/option>/);
   assert.match(html, /<div class="typed-address" id="typed-address" hidden>/);
   assert.match(html, /name="apartment_address"[^>]*required[^>]* disabled>/);

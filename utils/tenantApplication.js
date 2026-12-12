@@ -74,8 +74,8 @@ async function finalizePaidApplication(session) {
           ${row('Email', app.email)}
           ${row('Phone', app.phone)}
           ${row('Apartment', ap ? escapeHtml(apartmentSummary(ap)) : null)}
-          ${row('Start Date', ap ? escapeHtml(ap.start_date) : null)}
-          ${row('End Date', ap ? escapeHtml(ap.end_date) : null)}
+          ${row('Move-in Date', ap ? escapeHtml(ap.start_date) : null)}
+          ${row('Expected Move-out Date', ap ? escapeHtml(ap.end_date) : null)}
           ${row('Agreement', automatic
             ? `Goes out automatically from the portal: ${escapeHtml(usd(ap.rent_total))}/month, ${escapeHtml(usd(ap.rent_total))} deposit`
             : 'Send it from the portal as usual')}
