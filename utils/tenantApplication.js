@@ -11,6 +11,20 @@ const { apartmentSummary, usd } = require('./apartmentDetails');
 
 const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// The Agreement row of the team email. Invites and picked NJ rooms get the
+// agreement from the portal, so the team must not send one by hand. The
+// figures are what the applicant saw on the form; the portal sets the final
+// terms when it sends the agreement.
+function agreementNote(app, ap) {
+  if (app.invite_token) return 'Goes out automatically from the portal, on the terms in the invite. No need to send one by hand.';
+  if (!app.portal_room_id) return 'Send it from the portal as usual';
+  const terms = [];
+  if (ap && Number(ap.rent_total) > 0) terms.push(`${usd(ap.rent_total)}/month`);
+  if (ap && Number(ap.deposit) > 0) terms.push(`${usd(ap.deposit)} deposit`);
+  const shown = terms.length ? ` Shown on the form: ${terms.join(', ')}. The agreement has the final terms.` : '';
+  return escapeHtml(`Goes out automatically from the portal. No need to send one by hand.${shown}`);
+}
+
 // Marks the application matching this Checkout Session as paid and sends the
 // notification + applicant-confirmation emails. Returns the finalized row, or
 // null when the session isn't paid or the row was already finalized.
@@ -27,7 +41,7 @@ async function finalizePaidApplication(session) {
             agreement_status = CASE WHEN invite_token IS NOT NULL OR portal_room_id IS NOT NULL
                                     THEN 'pending' ELSE agreement_status END
       WHERE stripe_session_id = $2 AND payment_status <> 'paid'
-      RETURNING id, full_name, email, phone, answers, identity_status, portal_room_id`,
+      RETURNING id, full_name, email, phone, answers, identity_status, portal_room_id, invite_token`,
     [
       session.payment_intent || null,
       session.id,
@@ -39,8 +53,9 @@ async function finalizePaidApplication(session) {
   if (rows.length === 0) return null;
 
   const app = rows[0];
-  // A picked NJ room: the portal sends the agreement on its own.
-  const automatic = !!app.portal_room_id;
+  // An invite or a picked NJ room: the portal sends the agreement on its own
+  // (the same rows the UPDATE above queues).
+  const automatic = !!(app.invite_token || app.portal_room_id);
   const feeCents = (session.currency === 'usd' && session.amount_total)
     ? session.amount_total
     : parseInt(process.env.APPLICATION_FEE_CENTS || '2000', 10);
@@ -76,9 +91,7 @@ async function finalizePaidApplication(session) {
           ${row('Apartment', ap ? escapeHtml(apartmentSummary(ap)) : null)}
           ${row('Move-in Date', ap ? escapeHtml(ap.start_date) : null)}
           ${row('Expected Move-out Date', ap ? escapeHtml(ap.end_date) : null)}
-          ${row('Agreement', automatic
-            ? `Goes out automatically from the portal: ${escapeHtml(usd(ap.rent_total))}/month, ${escapeHtml(usd(ap.rent_total))} deposit`
-            : 'Send it from the portal as usual')}
+          ${row('Agreement', agreementNote(app, ap))}
           ${row('Birthdate', a.birthdate)}
           ${row('SSN (last 4)', a.ssn_last4 ? `***-**-${a.ssn_last4}` : null)}
           ${row('LinkedIn / Instagram', a.social_profile ? `<a href="${a.social_profile.startsWith('http') ? a.social_profile : 'https://' + a.social_profile}" style="color:#d4920b;">${a.social_profile}</a>` : null)}

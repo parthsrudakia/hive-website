@@ -8,8 +8,9 @@
 //   portal room id). The address and rent come from the portal, never from
 //   the form, and the portal sends the agreement once the fee is paid.
 // - "New York or not listed" (apartment_choice = 'other'), or no dropdown at
-//   all when the portal can't be reached: the applicant types the address and
-//   the team sends the agreement as before.
+//   all when the portal couldn't be reached as the page loaded: the applicant
+//   types the address and the team sends the agreement as before. The form
+//   posts apartment_dropdown=1 only when it showed the dropdown.
 
 const OTHER_CHOICE = 'other';
 
@@ -104,14 +105,21 @@ function readApartment(body, { rooms = [], today = todayInNewYork() } = {}) {
         full_address: room.address,
         neighborhood: room.neighborhood,
         rent_total: room.rent_total,
+        // The deposit the form showed (the portal's, or one month's rent).
+        deposit: room.deposit || room.rent_total,
         start_date: dates.start_date,
         end_date: dates.end_date
       }
     };
   }
 
-  // No pick (portal unreachable, so no dropdown) or "New York or not listed".
-  if (!choice && rooms.length > 0) return { error: 'Please choose your room in Apartment Details.' };
+  // No pick: only an error when the page showed the dropdown (the form posts
+  // apartment_dropdown=1 with it). Without the dropdown (portal unreachable
+  // when the page loaded) the typed address is what the applicant filled in,
+  // even if the portal is back by the time they submit.
+  if (!choice && String(src.apartment_dropdown || '') === '1') {
+    return { error: 'Please choose your room in Apartment Details.' };
+  }
   const typed = readTypedAddress(src);
   if (typed.error) return typed;
   const dates = readDates(src);

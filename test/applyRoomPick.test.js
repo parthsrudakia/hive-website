@@ -51,6 +51,9 @@ const portalRooms = [
 // --- Fake portal and database ----------------------------------------------
 let portalUp = true;
 let portalCalls = 0;
+// 'normal', 'null-body' (200 with a JSON null) or 'throws' (an answer that
+// throws while it is read, standing in for anything unexpected).
+let portalMode = 'normal';
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   if (!String(url).startsWith('https://portal.test/')) return realFetch(url, init);
@@ -58,6 +61,10 @@ globalThis.fetch = async (url, init) => {
   if (!portalUp) throw new TypeError('fetch failed');
   if (String(url).endsWith('/api/applications/rooms')) {
     assert.equal(init.headers.Authorization, 'Bearer test-key');
+    if (portalMode === 'null-body') return { status: 200, json: async () => null };
+    if (portalMode === 'throws') {
+      return { status: 200, json: async () => ({ get rooms() { throw new TypeError('unexpected answer'); } }) };
+    }
     return {
       status: 200,
       json: async () => ({ as_of: TODAY, first_month: { full_month_until_day: 1 }, rooms: portalRooms })
@@ -123,10 +130,14 @@ test('a picked room takes its address and rent from the portal, not the form', (
     full_address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306',
     neighborhood: 'JSQ',
     rent_total: 1825,
+    deposit: 1825,
     start_date: '2026-12-15',
     end_date: '2027-06-14'
   });
   assert.equal(apartmentSummary(apartment), 'Room 1, 2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306');
+  // The portal's own deposit is kept when it differs from the rent.
+  const withDeposit = rooms().map((r) => ({ ...r, deposit: 1000 }));
+  assert.equal(readApartment({ apartment_choice: ROOM_NOW, ...dates }, { rooms: withDeposit, today: TODAY }).apartment.deposit, 1000);
 });
 
 test('a picked room is checked: still listed, real dates, not before it is free', () => {
@@ -136,7 +147,9 @@ test('a picked room is checked: still listed, real dates, not before it is free'
   assert.equal(read({ apartment_choice: ROOM_NOW, apartment_start: '2027-01-01', apartment_end: '2027-01-01' }), 'The expected move-out date must be after the move-in date.');
   assert.equal(read({ apartment_choice: ROOM_LATER, ...dates }), 'This room is available from Jan 15, 2099, so please pick a move-in date on or after that.');
   assert.equal(read({ apartment_choice: ROOM_LATER, apartment_start: '2099-01-15', apartment_end: '2099-07-14' }), undefined);
-  assert.equal(read({ ...dates }), 'Please choose your room in Apartment Details.');
+  // No pick is only refused when the page showed the dropdown.
+  assert.equal(read({ ...dates, apartment_dropdown: '1' }), 'Please choose your room in Apartment Details.');
+  assert.equal(read({ ...dates }), 'Please fill in all the apartment details.');
 });
 
 test('"New York or not listed" needs the typed address, as before', () => {
@@ -280,6 +293,7 @@ test('the form offers the NJ rooms and hides the typed address until "New York o
   clearRoomsCache();
   const html = await formPage();
   assert.match(html, /<select name="apartment_choice" id="apartment-choice" required>/);
+  assert.match(html, /<input type="hidden" name="apartment_dropdown" value="1">/);
   assert.match(html, /<optgroup label="Singh Tower, 2 Journal Sq Plaza">/);
   assert.match(html, new RegExp(`<option value="${ROOM_NOW}"[^>]*data-rent="\\$1,825"[^>]*data-deposit="\\$1,825"`));
   assert.match(html, new RegExp(`<option value="${ROOM_NOW}" data-unit="Singh Tower, 2 Journal Sq Plaza, Jersey City, NJ 07306" data-apt="1504" data-room-type="1"`));
@@ -301,6 +315,7 @@ test('with the portal down, the form falls back to the typed address', async () 
   try {
     const html = await formPage();
     assert.doesNotMatch(html, /id="apartment-choice"/);
+    assert.doesNotMatch(html, /name="apartment_dropdown"/);
     assert.match(html, /<div class="typed-address" id="typed-address">/);
     assert.doesNotMatch(html, /name="apartment_address"[^>]* disabled>/);
   } finally {
@@ -358,6 +373,48 @@ test('a picked room is not accepted blind when the portal is down', async () => 
     portalUp = true;
     clearRoomsCache();
   }
+});
+
+test('the page still loads with the typed address when the room list answer is odd or throws', async () => {
+  for (const mode of ['null-body', 'throws']) {
+    clearRoomsCache();
+    portalMode = mode;
+    try {
+      const res = await realFetch(`${baseUrl}/apply-now`, { headers: { cookie }, signal: AbortSignal.timeout(5000) });
+      assert.equal(res.status, 200, mode);
+      const html = await res.text();
+      assert.doesNotMatch(html, /id="apartment-choice"/, mode);
+      assert.match(html, /<div class="typed-address" id="typed-address">/, mode);
+    } finally {
+      portalMode = 'normal';
+      clearRoomsCache();
+    }
+  }
+});
+
+test('a form loaded without the dropdown is accepted with the typed address, even once the portal is back', async () => {
+  clearRoomsCache();
+  inserts.length = 0;
+  const callsBefore = portalCalls;
+  // The page loaded while the portal was down, so no dropdown and no marker;
+  // the portal is up again when the applicant submits.
+  const r = await submit(form({
+    apartment_address: '505 Summit Ave', apartment_unit: '4B', apartment_room: '3',
+    apartment_city: 'Jersey City', apartment_zip: '07306', apartment_start: '2099-02-01', apartment_end: '2099-08-01'
+  }));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(portalCalls, callsBefore, 'no room list needed without a picked room');
+  const [{ params }] = inserts;
+  assert.equal(params[5], null);
+  assert.equal(params[3].apartment.address, '505 Summit Ave');
+});
+
+test('a form that showed the dropdown still needs a room picked', async () => {
+  inserts.length = 0;
+  const r = await submit(form({ apartment_dropdown: '1', apartment_start: '2099-02-01', apartment_end: '2099-08-01' }));
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, 'Please choose your room in Apartment Details.');
+  assert.equal(inserts.length, 0);
 });
 
 test('the first month is prorated for any move-in after the 1st, like the agreement', () => {

@@ -844,12 +844,28 @@ function applyNowLocals(res, view, extra = {}) {
   }, extra);
 }
 
-router.get('/apply-now', async (req, res) => {
-  if (!hasApplyAccess(req)) return res.render('public/apply-now', applyNowLocals(res, 'login'));
-  // The dropdown lists the NJ rooms the portal can send an agreement for.
-  const { rooms, status, error, fullMonthUntilDay } = await fetchApplicationRooms();
-  if (status !== 'ok') console.warn(`[apply-now] Room list unavailable, showing typed address fields: ${error}`);
-  res.render('public/apply-now', applyNowLocals(res, 'form', { roomGroups: roomOptions(rooms), fullMonthUntilDay }));
+router.get('/apply-now', async (req, res, next) => {
+  try {
+    if (!hasApplyAccess(req)) return res.render('public/apply-now', applyNowLocals(res, 'login'));
+    // The dropdown lists the NJ rooms the portal can send an agreement for.
+    // Anything going wrong with the list falls back to the typed address
+    // fields, so the page always loads.
+    let roomGroups = [];
+    let fullMonthUntilDay;
+    try {
+      const list = await fetchApplicationRooms();
+      if (list.status !== 'ok') console.warn(`[apply-now] Room list unavailable, showing typed address fields: ${list.error}`);
+      roomGroups = roomOptions(list.rooms);
+      fullMonthUntilDay = list.fullMonthUntilDay;
+    } catch (err) {
+      console.error('[apply-now] Room list failed, showing typed address fields:', err);
+      roomGroups = [];
+    }
+    const extra = fullMonthUntilDay ? { roomGroups, fullMonthUntilDay } : { roomGroups };
+    res.render('public/apply-now', applyNowLocals(res, 'form', extra));
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post('/apply-now/login', applyLoginLimiter, (req, res) => {
@@ -1024,9 +1040,13 @@ router.post('/apply-now/session', applyNowLimiter, requireApplyAccess, handleIdU
     // Same order as the form: apartment, photo ID, then proof of income.
     // A picked NJ room is checked against the portal's current list, so the
     // rent and address always come from the portal, never from the form.
+    // Only a picked room needs the list; an empty choice or "New York or not
+    // listed" is the typed address (readApartment checks whether the page
+    // showed the dropdown).
     const choice = String(body.apartment_choice || '').trim().toLowerCase();
-    const roomList = choice === OTHER_CHOICE ? { status: 'ok', rooms: [] } : await fetchApplicationRooms();
-    if (choice && choice !== OTHER_CHOICE && roomList.status !== 'ok') {
+    const choseRoom = !!choice && choice !== OTHER_CHOICE;
+    const roomList = choseRoom ? await fetchApplicationRooms() : { status: 'ok', rooms: [] };
+    if (choseRoom && roomList.status !== 'ok') {
       return res.status(503).json({ error: "We couldn't check that room just now. Please try again in a minute." });
     }
     const { apartment, error: apartmentError } = readApartment(body, { rooms: roomList.rooms });

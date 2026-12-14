@@ -24,7 +24,7 @@ const fakePool = {
       r.payment_status = 'paid';
       r.paid_at = new Date();
       if (r.invite_token || r.portal_room_id) r.agreement_status = 'pending';
-      return { rows: [{ id: r.id, full_name: r.full_name, email: r.email, phone: r.phone, answers: r.answers || {}, identity_status: 'not_started', portal_room_id: r.portal_room_id || null }] };
+      return { rows: [{ id: r.id, full_name: r.full_name, email: r.email, phone: r.phone, answers: r.answers || {}, identity_status: 'not_started', portal_room_id: r.portal_room_id || null, invite_token: r.invite_token || null }] };
     }
     if (/^\s*SELECT id FROM tenant_applications/.test(sql)) {
       const [onlyId, preferSession, limit] = params;
@@ -71,7 +71,7 @@ stub('../db/pool', fakePool);
 const sentMail = [];
 stub('../utils/mailer', {
   sendMail: async (m) => { sentMail.push(m); },
-  confirmationHtml: () => '<p></p>',
+  confirmationHtml: (title, lines) => [title, ...lines].join('\n'),
   NOTIFY_EMAIL: 'team@example.com'
 });
 stub('../utils/storage', { signedPrivateUrl: async () => null });
@@ -266,7 +266,7 @@ const NJ_ROOM = '33333333-3333-4333-8333-000000000001';
 const pickedRoom = (overrides = {}) => application({
   invite_token: null,
   portal_room_id: NJ_ROOM,
-  answers: { apartment: { portal_room_id: NJ_ROOM, room: '1', full_address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306', rent_total: 1825, start_date: '2026-12-01', end_date: '2027-05-31' } },
+  answers: { apartment: { portal_room_id: NJ_ROOM, room: '1', full_address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306', rent_total: 1825, deposit: 1000, start_date: '2026-12-01', end_date: '2027-05-31' } },
   ...overrides
 });
 
@@ -291,15 +291,37 @@ test('the team email says the agreement goes out automatically, and the applican
   rows = [pickedRoom({ payment_status: 'pending', agreement_status: null })];
   await finalizePaidApplication({ id: 'cs_41', payment_status: 'paid', currency: 'usd', amount_total: 2000 });
   const team = sentMail.find((m) => /New PAID Hive Application/.test(m.subject));
-  assert.match(team.html, /Goes out automatically from the portal: \$1,825\/month, \$1,825 deposit/);
+  assert.match(team.html, /Goes out automatically from the portal\. No need to send one by hand\. Shown on the form: \$1,825\/month, \$1,000 deposit\. The agreement has the final terms\./);
+  assert.doesNotMatch(team.html, /\$1,825 deposit/);
   assert.match(team.html, /Room 1, 2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306/);
   const applicant = sentMail.find((m) => m.to === 'dana@example.com');
   assert.ok(applicant, 'applicant confirmation sent');
+  assert.match(applicant.html, /Your sublease agreement will arrive in a separate email shortly/);
 
   sentMail.length = 0;
   rows = [application({ id: 2, stripe_session_id: 'cs_2', invite_token: null, payment_status: 'pending', agreement_status: null })];
   await finalizePaidApplication({ id: 'cs_2', payment_status: 'paid', currency: 'usd', amount_total: 2000 });
   assert.match(sentMail.find((m) => /New PAID/.test(m.subject)).html, /Send it from the portal as usual/);
+  assert.doesNotMatch(sentMail.find((m) => m.to === 'dana@example.com').html, /sublease agreement will arrive/);
+});
+
+test('an older room pick without a stored deposit never prints the rent as the deposit', async () => {
+  rows = [pickedRoom({ payment_status: 'pending', agreement_status: null,
+    answers: { apartment: { portal_room_id: NJ_ROOM, room: '1', full_address: '2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306', rent_total: 1825, start_date: '2026-12-01', end_date: '2027-05-31' } } })];
+  await finalizePaidApplication({ id: 'cs_41', payment_status: 'paid', currency: 'usd', amount_total: 2000 });
+  const team = sentMail.find((m) => /New PAID Hive Application/.test(m.subject));
+  assert.match(team.html, /Shown on the form: \$1,825\/month\. The agreement has the final terms\./);
+  assert.doesNotMatch(team.html, /deposit/);
+});
+
+test('a paid invite application tells the team the portal sends the agreement, and tells the applicant', async () => {
+  rows = [application({ payment_status: 'pending', agreement_status: null })];
+  await finalizePaidApplication({ id: rows[0].stripe_session_id, payment_status: 'paid', currency: 'usd', amount_total: 2000 });
+  assert.equal(rows[0].agreement_status, 'pending');
+  const team = sentMail.find((m) => /New PAID Hive Application/.test(m.subject));
+  assert.match(team.html, /Goes out automatically from the portal, on the terms in the invite\. No need to send one by hand\./);
+  assert.doesNotMatch(team.html, /as usual/);
+  assert.match(sentMail.find((m) => m.to === 'dana@example.com').html, /Your sublease agreement will arrive in a separate email shortly/);
 });
 
 test('when the portal refuses a picked room, the team is told to send it by hand', async () => {

@@ -546,6 +546,7 @@ body {
           <div class="card-head"><span class="step-num">2</span><h3>Apartment Details</h3></div>
           <% var hasRooms = roomGroups && roomGroups.length > 0; %>
           <% if (hasRooms) { %>
+          <input type="hidden" name="apartment_dropdown" value="1">
           <div class="form-group room-picker" id="room-picker">
             <label for="apartment-choice" id="room-label">Room <span class="required">*</span></label>
             <select name="apartment_choice" id="apartment-choice" required>

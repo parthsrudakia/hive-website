@@ -170,7 +170,7 @@ async function fetchApplicationRooms(opts = {}) {
   if (r.unavailable) {
     return { status: 'unavailable', rooms: [], fullMonthUntilDay: DEFAULT_FULL_MONTH_UNTIL_DAY, error: r.error };
   }
-  if (r.httpStatus !== 200 || !Array.isArray(r.data.rooms)) {
+  if (r.httpStatus !== 200 || !r.data || !Array.isArray(r.data.rooms)) {
     return {
       status: 'unavailable',
       rooms: [],
