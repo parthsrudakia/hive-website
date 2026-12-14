@@ -153,6 +153,9 @@ app.use(session({
       `ALTER TABLE tenant_applications ADD COLUMN IF NOT EXISTS agreement_claimed_at TIMESTAMP`,
       `ALTER TABLE tenant_applications ADD COLUMN IF NOT EXISTS agreement_sent_at TIMESTAMP`,
       `ALTER TABLE tenant_applications ADD COLUMN IF NOT EXISTS agreement_email_differs BOOLEAN`,
+      // NJ room picked from the Apply Now dropdown (the portal room id). Like
+      // an invite, it queues the automatic agreement once the fee is paid.
+      `ALTER TABLE tenant_applications ADD COLUMN IF NOT EXISTS portal_room_id VARCHAR(64)`,
       `CREATE INDEX IF NOT EXISTS tenant_applications_agreement_idx ON tenant_applications (agreement_status) WHERE agreement_status IS NOT NULL`,
       // Which listing an /apply inquiry came from (via the listing page's "Join the waitlist"),
       // so the admin Applications tab can link straight to the property.

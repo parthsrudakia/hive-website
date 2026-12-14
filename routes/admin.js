@@ -907,15 +907,15 @@ router.get('/paid-applications/:id/id/:side', requireAdmin, async (req, res) => 
   }
 });
 
-// Retry button for an invite application whose agreement is pending or
-// failed: queue it again and ask the portal right away.
+// Retry button for an invite application or picked NJ room whose agreement is
+// pending or failed: queue it again and ask the portal right away.
 router.post('/paid-applications/:id/retry-agreement', requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isInteger(id)) return res.redirect('/admin/paid-applications');
   try {
     await pool.query(
       `UPDATE tenant_applications SET agreement_status = 'pending'
-        WHERE id = $1 AND payment_status = 'paid' AND invite_token IS NOT NULL
+        WHERE id = $1 AND payment_status = 'paid' AND (invite_token IS NOT NULL OR portal_room_id IS NOT NULL)
           AND agreement_status IN ('pending', 'failed')`,
       [id]
     );

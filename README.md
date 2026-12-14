@@ -72,6 +72,7 @@ See `.env.example` for the full list. Key variables:
 | `PAID_APP_CC_EMAILS` | No | Extra comma-separated recipients for the paid-application and identity-verified emails, on top of `NOTIFY_EMAIL` (default `vdutta1485@hotmail.com`; empty string = none) |
 | `APPLY_NOW_USERNAME` | Yes | Shared username approved applicants use to open the Apply Now form (case doesn't matter). Without it and `APPLY_NOW_PASSWORD`, nobody can sign in |
 | `APPLY_NOW_PASSWORD` | Yes | Shared password for the Apply Now sign-in. Change it to cut off old access |
+| `APPLICATIONS_API_KEY` | Yes | Shared with the portal (same value on both). Apply Now uses it to list the New Jersey rooms applicants can pick, and to have the portal send the agreement automatically once the fee is paid. Without it the form falls back to typed address fields and every agreement is sent by the team |
 | `REPLY_DOMAIN` / `RESEND_WEBHOOK_SECRET` | No | Inbound applicant replies into the admin panel (see below) |
 | `ANTHROPIC_API_KEY` | No | Enables the "Rewrite with AI" button in the admin reply popup (Claude, via the Anthropic SDK) |
 | `GOOGLE_API_KEY` | No | Google Drive API key for bulk image imports |

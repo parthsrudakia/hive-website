@@ -266,8 +266,8 @@ test('checks the apartment details', async () => {
   const cases = [
     [{ apartment_room: '' }, 'Please fill in all the apartment details.'],
     [{ apartment_zip: '7306' }, 'Please enter a valid 5-digit Zip Code.'],
-    [{ apartment_start: '2027-02-30' }, 'Please enter valid start and end dates.'],
-    [{ apartment_end: '2026-12-31' }, 'The end date must be after the start date.']
+    [{ apartment_start: '2027-02-30' }, 'Please enter a valid move-in date and expected move-out date.'],
+    [{ apartment_end: '2026-12-31' }, 'The expected move-out date must be after the move-in date.']
   ];
   for (const [apartment, message] of cases) {
     const { status, body } = await submit(filledForm({ apartment }));
