@@ -152,8 +152,9 @@ function normalizeRoom(r) {
 // status 'ok' with the rooms, or 'unavailable' (portal down, not configured,
 // or an answer we can't read) with an empty list. Never throws.
 // A move-in after this day of the month pays a prorated first month (the
-// portal's rule, sent with the room list; 3 until it says otherwise).
-const DEFAULT_FULL_MONTH_UNTIL_DAY = 3;
+// portal's rule, sent with the room list; 1 until it says otherwise: only a
+// move-in on the 1st pays a full month).
+const DEFAULT_FULL_MONTH_UNTIL_DAY = 1;
 
 function readFullMonthUntilDay(data) {
   const n = Number(data && data.first_month && data.first_month.full_month_until_day);

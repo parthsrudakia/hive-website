@@ -825,7 +825,7 @@ if (navMobile) {
     var OTHER = '<%= otherChoice %>';
     var typed = document.getElementById('typed-address');
     var summary = document.getElementById('room-summary');
-    var fullMonthUntil = Number(summary.getAttribute('data-full-month-until')) || 3;
+    var fullMonthUntil = Number(summary.getAttribute('data-full-month-until')) || 1;
     var set = function (id, text) { document.getElementById(id).textContent = text; };
     var money = function (n) {
       return '$' + n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });

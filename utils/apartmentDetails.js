@@ -200,7 +200,7 @@ function roomOptions(rooms, today = todayInNewYork()) {
 // fullMonthUntilDay, then total / days in the month x days from the move-in
 // through month end, to the cent. Same rule the portal prints on the
 // agreement; the page shows it next to the rent.
-function firstMonthRent(total, startDate, fullMonthUntilDay = 3) {
+function firstMonthRent(total, startDate, fullMonthUntilDay = 1) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startDate || ''));
   const rent = Number(total);
   if (!m || !(rent > 0)) return null;

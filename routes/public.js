@@ -838,7 +838,7 @@ function applyNowLocals(res, view, extra = {}) {
     // address fields only (the portal couldn't be reached).
     roomGroups: [],
     otherChoice: OTHER_CHOICE,
-    fullMonthUntilDay: 3,
+    fullMonthUntilDay: 1,
     today: todayInNewYork(),
     paymentsEnabled: !!stripe && !!res.app.locals.stripePublishableKey
   }, extra);
